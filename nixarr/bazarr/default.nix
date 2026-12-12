@@ -9,8 +9,12 @@ with lib; let
   globals = config.util-nixarr.globals;
   port = 6767;
   nixarr = config.nixarr;
+  nixarr-utils = import ../lib/utils.nix {inherit config lib pkgs;};
 in {
-  imports = [./settings-sync];
+  imports = [
+    ./settings-sync
+    (lib.mkRenamedOptionModule ["nixarr" "bazarr" "vpn" "configureNginx"] ["nixarr" "bazarr" "vpn" "proxy" "enable"])
+  ];
 
   options.nixarr.bazarr = {
     enable = mkOption {
@@ -67,20 +71,20 @@ in {
       '';
     };
 
-    vpn.configureNginx = mkOption {
+    vpn.proxy.enable = mkOption {
       type = types.bool;
       default = cfg.vpn.enable;
       example = false;
       description = ''
         **Required options:** [`nixarr.bazarr.vpn.enable`)(#nixarr.bazarr.vpn.enable)
 
-        Configure nginx as a reverse proxy for the Bazarr web ui.
+        Expose this service on `nixarr.vpn.proxyListenAddr`, using the backend selected by `nixarr.vpn.proxyImpl`.
       '';
       defaultText = literalExpression "nixarr.bazarr.vpn.enable";
     };
   };
 
-  config = mkIf (nixarr.enable && cfg.enable) {
+  config = mkIf (nixarr.enable && cfg.enable) (mkMerge [{
     assertions = [
       {
         assertion = cfg.vpn.enable -> nixarr.vpn.enable;
@@ -90,9 +94,9 @@ in {
         '';
       }
       {
-        assertion = cfg.vpn.configureNginx -> cfg.vpn.enable;
+        assertion = cfg.vpn.proxy.enable -> cfg.vpn.enable;
         message = ''
-          The nixarr.bazarr.vpn.configureNginx option requires the
+          The nixarr.bazarr.vpn.proxy.enable option requires the
           nixarr.bazarr.vpn.enable option to be set, but it was not.
         '';
       }
@@ -156,26 +160,11 @@ in {
       ];
     };
 
-    services.nginx = mkIf cfg.vpn.configureNginx {
-      enable = true;
+    }
 
-      recommendedTlsSettings = true;
-      recommendedOptimisation = true;
-      recommendedGzipSettings = true;
-
-      virtualHosts."127.0.0.1:${builtins.toString cfg.port}" = {
-        listen = [
-          {
-            addr = nixarr.vpn.proxyListenAddr;
-            port = cfg.port;
-          }
-        ];
-        locations."/" = {
-          recommendedProxySettings = true;
-          proxyWebsockets = true;
-          proxyPass = "http://192.168.15.1:${builtins.toString cfg.port}";
-        };
-      };
-    };
-  };
+    (mkIf cfg.vpn.proxy.enable (nixarr-utils.mkVpnProxy {
+      name = "bazarr";
+      port = cfg.port;
+    }))
+  ]);
 }

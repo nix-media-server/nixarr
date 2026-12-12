@@ -9,8 +9,13 @@ with lib; let
   cfg = config.nixarr.shelfmark;
   globals = config.util-nixarr.globals;
   nixarr = config.nixarr;
+  nixarr-utils = import ../lib/utils.nix {inherit config lib pkgs;};
   port = 8084;
 in {
+  imports = [
+    (lib.mkRenamedOptionModule ["nixarr" "shelfmark" "vpn" "configureNginx"] ["nixarr" "shelfmark" "vpn" "proxy" "enable"])
+  ];
+
   options.nixarr.shelfmark = {
     enable = mkOption {
       type = types.bool;
@@ -77,20 +82,20 @@ in {
       '';
     };
 
-    vpn.configureNginx = mkOption {
+    vpn.proxy.enable = mkOption {
       type = types.bool;
       default = cfg.vpn.enable;
       example = false;
       description = ''
         **Required options:** [`nixarr.shelfmark.vpn.enable`](#nixarr.shelfmark.vpn.enable)
 
-        Configure nginx as a reverse proxy for the Shelfmark web UI.
+        Expose this service on `nixarr.vpn.proxyListenAddr`, using the backend selected by `nixarr.vpn.proxyImpl`.
       '';
       defaultText = literalExpression "nixarr.shelfmark.vpn.enable";
     };
   };
 
-  config = mkIf (nixarr.enable && cfg.enable) {
+  config = mkIf (nixarr.enable && cfg.enable) (mkMerge [{
     assertions = [
       {
         assertion = cfg.vpn.enable -> nixarr.vpn.enable;
@@ -100,9 +105,9 @@ in {
         '';
       }
       {
-        assertion = cfg.vpn.configureNginx -> cfg.vpn.enable;
+        assertion = cfg.vpn.proxy.enable -> cfg.vpn.enable;
         message = ''
-          The nixarr.shelfmark.vpn.configureNginx option requires the
+          The nixarr.shelfmark.vpn.proxy.enable option requires the
           nixarr.shelfmark.vpn.enable option to be set, but it was not.
         '';
       }
@@ -141,30 +146,7 @@ in {
     ];
 
     services =
-      {
-        nginx = mkIf cfg.vpn.configureNginx {
-          enable = true;
-
-          recommendedTlsSettings = true;
-          recommendedOptimisation = true;
-          recommendedGzipSettings = true;
-
-          virtualHosts."127.0.0.1:${builtins.toString cfg.port}" = {
-            listen = [
-              {
-                addr = nixarr.vpn.proxyListenAddr;
-                port = cfg.port;
-              }
-            ];
-            locations."/" = {
-              recommendedProxySettings = true;
-              proxyWebsockets = true;
-              proxyPass = "http://192.168.15.1:${builtins.toString cfg.port}";
-            };
-          };
-        };
-      }
-      // lib.optionalAttrs (options.services ? shelfmark) {
+      lib.optionalAttrs (options.services ? shelfmark) {
         shelfmark = {
           enable = true;
           package = cfg.package;
@@ -202,5 +184,11 @@ in {
         }
       ];
     };
-  };
+    }
+
+    (mkIf cfg.vpn.proxy.enable (nixarr-utils.mkVpnProxy {
+      name = "shelfmark";
+      port = cfg.port;
+    }))
+  ]);
 }

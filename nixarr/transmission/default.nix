@@ -8,6 +8,7 @@ with lib; let
   cfg = config.nixarr.transmission;
   globals = config.util-nixarr.globals;
   nixarr = config.nixarr;
+  nixarr-utils = import ../lib/utils.nix {inherit config lib pkgs;};
 
   cfg-cross-seed = config.nixarr.transmission.privateTrackers.cross-seed;
   downloadDir = "${nixarr.mediaDir}/torrents";
@@ -137,14 +138,14 @@ in {
       '';
     };
 
-    vpn.configureNginx = mkOption {
+    vpn.proxy.enable = mkOption {
       type = types.bool;
       default = cfg.vpn.enable;
       example = false;
       description = ''
         **Required options:** [`nixarr.transmission.vpn.enable`)(#nixarr.transmission.vpn.enable)
 
-        Configure nginx as a reverse proxy for the transmission web ui.
+        Expose this service on `nixarr.vpn.proxyListenAddr`, using the backend selected by `nixarr.vpn.proxyImpl`.
       '';
       defaultText = literalExpression "nixarr.transmission.vpn.enable";
     };
@@ -290,9 +291,10 @@ in {
 
   imports = [
     ./cross-seed
+    (lib.mkRenamedOptionModule ["nixarr" "transmission" "vpn" "configureNginx"] ["nixarr" "transmission" "vpn" "proxy" "enable"])
   ];
 
-  config = mkIf (nixarr.enable && cfg.enable) {
+  config = mkIf (nixarr.enable && cfg.enable) (mkMerge [{
     assertions = [
       {
         assertion = cfg.vpn.enable -> nixarr.vpn.enable;
@@ -309,9 +311,9 @@ in {
         '';
       }
       {
-        assertion = cfg.vpn.configureNginx -> cfg.vpn.enable;
+        assertion = cfg.vpn.proxy.enable -> cfg.vpn.enable;
         message = ''
-          The nixarr.transmission.vpn.configureNginx option requires the
+          The nixarr.transmission.vpn.proxy.enable option requires the
           nixarr.transmission.vpn.enable option to be set, but it was not.
         '';
       }
@@ -482,27 +484,11 @@ in {
         }
       ];
     };
+    }
 
-    services.nginx = mkIf cfg.vpn.configureNginx {
-      enable = true;
-
-      recommendedTlsSettings = true;
-      recommendedOptimisation = true;
-      recommendedGzipSettings = true;
-
-      virtualHosts."127.0.0.1:${builtins.toString cfg.uiPort}" = {
-        listen = [
-          {
-            addr = nixarr.vpn.proxyListenAddr;
-            port = cfg.uiPort;
-          }
-        ];
-        locations."/" = {
-          recommendedProxySettings = true;
-          proxyWebsockets = true;
-          proxyPass = "http://192.168.15.1:${builtins.toString cfg.uiPort}";
-        };
-      };
-    };
-  };
+    (mkIf cfg.vpn.proxy.enable (nixarr-utils.mkVpnProxy {
+      name = "transmission";
+      port = cfg.uiPort;
+    }))
+  ]);
 }

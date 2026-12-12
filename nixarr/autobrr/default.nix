@@ -8,6 +8,7 @@ with lib; let
   cfg = config.nixarr.autobrr;
   globals = config.util-nixarr.globals;
   nixarr = config.nixarr;
+  nixarr-utils = import ../lib/utils.nix {inherit config lib pkgs;};
 
   # Define config format
   configFormat = pkgs.formats.toml {};
@@ -41,6 +42,10 @@ with lib; let
   # Generate the template from the evaluated settings
   configTemplate = configFormat.generate "autobrr.toml" finalSettings;
 in {
+  imports = [
+    (lib.mkRenamedOptionModule ["nixarr" "autobrr" "vpn" "configureNginx"] ["nixarr" "autobrr" "vpn" "proxy" "enable"])
+  ];
+
   options.nixarr.autobrr = {
     enable = mkOption {
       type = types.bool;
@@ -73,16 +78,17 @@ in {
       '';
     };
 
-    vpn.configureNginx = mkOption {
+    vpn.proxy.enable = mkOption {
       type = types.bool;
       default = cfg.vpn.enable;
       example = false;
       description = ''
-        **Required options:** [`nixarr.autobrr.vpn.enable`)(#nixarr.autobrr.vpn.enable)
+        Expose this service on `nixarr.vpn.proxyListenAddr`, using the backend
+        selected by `nixarr.vpn.proxyImpl`.
 
-        Configure nginx as a reverse proxy for the Autobrr web ui.
+        This does not affect LAN access, which the namespace port mappings
+        publish independently of the proxy.
       '';
-      defaultText = literalExpression "nixarr.autobrr.vpn.enable";
     };
 
     settings = lib.mkOption {
@@ -134,7 +140,7 @@ in {
     };
   };
 
-  config = mkIf cfg.enable {
+  config = mkIf cfg.enable (mkMerge [{
     assertions = [
       {
         assertion = cfg.vpn.enable -> nixarr.vpn.enable;
@@ -144,9 +150,9 @@ in {
         '';
       }
       {
-        assertion = cfg.vpn.configureNginx -> cfg.vpn.enable;
+        assertion = cfg.vpn.proxy.enable -> cfg.vpn.enable;
         message = ''
-          The nixarr.autobrr.vpn.configureNginx option requires the
+          The nixarr.autobrr.vpn.proxy.enable option requires the
           nixarr.autobrr.vpn.enable option to be set, but it was not.
         '';
       }
@@ -240,48 +246,20 @@ in {
       ];
     };
 
-    # Nginx proxy for VPN-confined service
-    services.nginx = mkIf cfg.vpn.configureNginx {
-      enable = true;
-      recommendedTlsSettings = true;
-      recommendedOptimisation = true;
-      recommendedGzipSettings = true;
-
-      virtualHosts = {
-        # Main service proxy
-        "127.0.0.1:${builtins.toString cfg.settings.port}" = {
-          listen = [
-            {
-              addr = nixarr.vpn.proxyListenAddr;
-              port = cfg.settings.port;
-            }
-          ];
-          locations."/" = {
-            recommendedProxySettings = true;
-            proxyWebsockets = true;
-            proxyPass = "http://192.168.15.1:${builtins.toString cfg.settings.port}";
-          };
-        };
-
-        # Metrics endpoint proxy (only if metrics are enabled)
-        "127.0.0.1:${builtins.toString cfg.exporter.port}" = mkIf metricsEnabled {
-          listen = [
-            {
-              addr = nixarr.vpn.proxyListenAddr;
-              port = cfg.exporter.port;
-            }
-          ];
-          locations."/" = {
-            recommendedProxySettings = true;
-            proxyPass = "http://192.168.15.1:${builtins.toString cfg.exporter.port}";
-          };
-        };
-      };
-    };
-
     # Open firewall ports if needed
     networking.firewall = mkIf cfg.openFirewall {
       allowedTCPPorts = [cfg.settings.port cfg.exporter.port];
     };
-  };
+    }
+
+    (mkIf cfg.vpn.proxy.enable (nixarr-utils.mkVpnProxy {
+      name = "autobrr";
+      port = cfg.settings.port;
+    }))
+
+    (mkIf (cfg.vpn.proxy.enable && metricsEnabled) (nixarr-utils.mkVpnProxy {
+      name = "autobrr-exporter";
+      port = cfg.exporter.port;
+    }))
+  ]);
 }

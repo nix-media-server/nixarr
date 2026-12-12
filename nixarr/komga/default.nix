@@ -1,6 +1,7 @@
 {
   config,
   lib,
+  pkgs,
   ...
 }:
 with lib; let
@@ -8,7 +9,12 @@ with lib; let
   globals = config.util-nixarr.globals;
   defaultPort = 25600;
   nixarr = config.nixarr;
+  nixarr-utils = import ../lib/utils.nix {inherit config lib pkgs;};
 in {
+  imports = [
+    (lib.mkRenamedOptionModule ["nixarr" "komga" "vpn" "configureNginx"] ["nixarr" "komga" "vpn" "proxy" "enable"])
+  ];
+
   options.nixarr.komga = {
     enable = mkOption {
       type = types.bool;
@@ -60,16 +66,15 @@ in {
       '';
     };
 
-    vpn.configureNginx = mkOption {
+    vpn.proxy.enable = mkOption {
       type = types.bool;
       default = cfg.vpn.enable;
       example = false;
       description = ''
         **Required options:** [`nixarr.komga.vpn.enable`)(#nixarr.komga.vpn.enable)
 
-        Configure nginx as a reverse proxy for the Komga web ui.
+        Expose this service on `nixarr.vpn.proxyListenAddr`, using the backend selected by `nixarr.vpn.proxyImpl`.
       '';
-      defaultText = literalExpression "nixarr.komga.vpn.enable";
     };
 
     expose = {
@@ -113,7 +118,7 @@ in {
     };
   };
 
-  config = mkIf (nixarr.enable && cfg.enable) {
+  config = mkIf (nixarr.enable && cfg.enable) (mkMerge [{
     assertions = [
       {
         assertion = cfg.vpn.enable -> nixarr.vpn.enable;
@@ -130,9 +135,9 @@ in {
         '';
       }
       {
-        assertion = cfg.vpn.configureNginx -> cfg.vpn.enable;
+        assertion = cfg.vpn.proxy.enable -> cfg.vpn.enable;
         message = ''
-          The nixarr.komga.vpn.configureNginx option requires the
+          The nixarr.komga.vpn.proxy.enable option requires the
           nixarr.komga.vpn.enable option to be set, but it was not.
         '';
       }
@@ -196,7 +201,7 @@ in {
     };
 
     services.nginx = mkMerge [
-      (mkIf (cfg.expose.https.enable || cfg.vpn.configureNginx) {
+      (mkIf (cfg.expose.https.enable || (cfg.vpn.proxy.enable && nixarr.vpn.proxyImpl == "nginx")) {
         enable = true;
 
         recommendedTlsSettings = true;
@@ -211,21 +216,6 @@ in {
             recommendedProxySettings = true;
             proxyWebsockets = true;
             proxyPass = "http://127.0.0.1:${builtins.toString defaultPort}";
-          };
-        };
-      })
-      (mkIf cfg.vpn.configureNginx {
-        virtualHosts."127.0.0.1:${builtins.toString defaultPort}" = mkIf cfg.vpn.enable {
-          listen = [
-            {
-              addr = nixarr.vpn.proxyListenAddr;
-              port = defaultPort;
-            }
-          ];
-          locations."/" = {
-            recommendedProxySettings = true;
-            proxyWebsockets = true;
-            proxyPass = "http://192.168.15.1:${builtins.toString defaultPort}";
           };
         };
       })
@@ -251,5 +241,11 @@ in {
         }
       ];
     };
-  };
+    }
+
+    (mkIf cfg.vpn.proxy.enable (nixarr-utils.mkVpnProxy {
+      name = "komga";
+      port = defaultPort;
+    }))
+  ]);
 }

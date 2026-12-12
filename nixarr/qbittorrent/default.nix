@@ -8,6 +8,7 @@ with lib; let
   cfg = config.nixarr.qbittorrent;
   globals = config.util-nixarr.globals;
   nixarr = config.nixarr;
+  nixarr-utils = import ../lib/utils.nix {inherit config lib pkgs;};
 
   downloadDir = "${nixarr.mediaDir}/qbittorrent";
 
@@ -285,7 +286,7 @@ in {
     };
   };
 
-  config = mkIf (nixarr.enable && cfg.enable) {
+  config = mkIf (nixarr.enable && cfg.enable) (mkMerge [{
     assertions = [
       {
         assertion = cfg.vpn.enable -> nixarr.vpn.enable;
@@ -407,31 +408,6 @@ in {
       ];
     };
 
-    # Nginx proxy for VPN-confined exporter (qui runs on host, no proxy needed)
-    services.nginx = mkIf (cfg.vpn.enable && shouldEnableExporter) {
-      enable = true;
-
-      recommendedTlsSettings = true;
-      recommendedOptimisation = true;
-      recommendedGzipSettings = true;
-
-      virtualHosts = {
-        # Exporter proxy
-        "127.0.0.1:${toString cfg.exporter.port}" = {
-          listen = [
-            {
-              addr = "0.0.0.0";
-              port = cfg.exporter.port;
-            }
-          ];
-          locations."/" = {
-            recommendedProxySettings = true;
-            proxyPass = "http://192.168.15.1:${toString cfg.exporter.port}";
-          };
-        };
-      };
-    };
-
     # qBittorrent Prometheus exporter
     systemd.services.prometheus-qbittorrent-exporter = mkIf shouldEnableExporter {
       description = "Prometheus qBittorrent Exporter";
@@ -472,5 +448,11 @@ in {
       optional (cfg.openFirewall && cfg.qui.enable) cfg.webuiPort
       # Open exporter port if not VPN-confined
       ++ optional (shouldEnableExporter && !cfg.vpn.enable) cfg.exporter.port;
-  };
+    }
+
+    (mkIf (cfg.vpn.enable && shouldEnableExporter) (nixarr-utils.mkVpnProxy {
+      name = "qbittorrent-exporter";
+      port = cfg.exporter.port;
+    }))
+  ]);
 }

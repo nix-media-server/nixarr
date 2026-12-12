@@ -6,6 +6,7 @@
 }:
 with lib; let
   cfg = config.nixarr;
+  nixarr-utils = import ../lib/utils.nix {inherit config lib pkgs;};
 
   # Helper function to determine if a service is VPN-confined
   isVpnConfined = service: cfg.${service}.enable && cfg.${service}.vpn.enable;
@@ -142,7 +143,7 @@ in {
     };
   };
 
-  config = mkIf (cfg.enable && cfg.exporters.enable) {
+  config = mkIf (cfg.enable && cfg.exporters.enable) (mkMerge [{
     # Configure Prometheus exporters
     services.prometheus = {
       exporters = {
@@ -309,22 +310,11 @@ in {
       ++ (optional (shouldEnableExporter "prowlarr" && !isVpnConfined "prowlarr") cfg.prowlarr.exporter.port)
       ++ (optional shouldEnableWireguardExporter cfg.wireguard.exporter.port)
     );
+    }
 
-    # Optionally add Nginx proxy for the Wireguard exporter
-    services.nginx = mkIf shouldEnableWireguardExporter {
-      enable = true;
-      virtualHosts."127.0.0.1:${toString cfg.wireguard.exporter.port}" = {
-        listen = [
-          {
-            addr = "0.0.0.0";
-            port = cfg.wireguard.exporter.port;
-          }
-        ];
-        locations."/" = {
-          recommendedProxySettings = true;
-          proxyPass = "http://192.168.15.1:${toString cfg.wireguard.exporter.port}";
-        };
-      };
-    };
-  };
+    (mkIf shouldEnableWireguardExporter (nixarr-utils.mkVpnProxy {
+      name = "wireguard-exporter";
+      port = cfg.wireguard.exporter.port;
+    }))
+  ]);
 }

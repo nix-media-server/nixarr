@@ -8,7 +8,12 @@ with lib; let
   cfg = config.nixarr.sabnzbd;
   globals = config.util-nixarr.globals;
   nixarr = config.nixarr;
+  nixarr-utils = import ../lib/utils.nix {inherit config lib pkgs;};
 in {
+  imports = [
+    (lib.mkRenamedOptionModule ["nixarr" "sabnzbd" "vpn" "configureNginx"] ["nixarr" "sabnzbd" "vpn" "proxy" "enable"])
+  ];
+
   options.nixarr.sabnzbd = {
     enable = mkEnableOption "Enable the SABnzbd service.";
 
@@ -96,14 +101,14 @@ in {
       '';
     };
 
-    vpn.configureNginx = mkOption {
+    vpn.proxy.enable = mkOption {
       type = types.bool;
       default = cfg.vpn.enable;
       example = false;
       description = ''
         **Required options:** [`nixarr.sabnzbd.vpn.enable`)(#nixarr.sabnzbd.vpn.enable)
 
-        Configure nginx as a reverse proxy for the Sabnzbd web ui.
+        Expose this service on `nixarr.vpn.proxyListenAddr`, using the backend selected by `nixarr.vpn.proxyImpl`.
       '';
       defaultText = literalExpression "nixarr.sabnzbd.vpn.enable";
     };
@@ -143,9 +148,9 @@ in {
           '';
         }
         {
-          assertion = cfg.vpn.configureNginx -> cfg.vpn.enable;
+          assertion = cfg.vpn.proxy.enable -> cfg.vpn.enable;
           message = ''
-            The nixarr.sabnzbd.vpn.configureNginx option requires the
+            The nixarr.sabnzbd.vpn.proxy.enable option requires the
             nixarr.sabnzbd.vpn.enable option to be set, but it was not.
           '';
         }
@@ -205,28 +210,6 @@ in {
             to = cfg.guiPort;
           }
         ];
-      };
-
-      services.nginx = mkIf cfg.vpn.configureNginx {
-        enable = true;
-
-        recommendedTlsSettings = true;
-        recommendedOptimisation = true;
-        recommendedGzipSettings = true;
-
-        virtualHosts."127.0.0.1:${builtins.toString cfg.guiPort}" = {
-          listen = [
-            {
-              addr = nixarr.vpn.proxyListenAddr;
-              port = cfg.guiPort;
-            }
-          ];
-          locations."/" = {
-            recommendedProxySettings = true;
-            proxyWebsockets = true;
-            proxyPass = "http://192.168.15.1:${builtins.toString cfg.guiPort}";
-          };
-        };
       };
     }
 
@@ -329,6 +312,10 @@ in {
         Restart = "on-failure";
         StartLimitBurst = 5;
       };
+    }))
+    (mkIf cfg.vpn.proxy.enable (nixarr-utils.mkVpnProxy {
+      name = "sabnzbd";
+      port = cfg.guiPort;
     }))
     # Module for nixpkgs version 26.05 or later
     # See above why we check for 26.05pre-git instead of 26.05

@@ -37,10 +37,14 @@
     then "[${addr}]"
     else addr;
 
-  # Address a client uses to reach a service.
+  # Address a root-namespace client uses to reach a service.
+  # Without the proxy, the namespace veth is still reachable from the host.
   serviceProxyHost = service:
     if config.nixarr.${service}.vpn.enable or false
-    then proxyClientHost
+    then
+      if config.nixarr.${service}.vpn.proxy.enable or false
+      then proxyClientHost
+      else config.vpnNamespaces.wg.namespaceAddress
     else "127.0.0.1";
 
   # URL for callers in the root namespace to reach a proxied *arr.
@@ -48,6 +52,65 @@
     port = config.nixarr.${service}.port;
     urlBase = config.services.${service}.settings.server.urlBase or "";
   in "http://${serviceProxyHost service}:${toString port}${urlBase}";
+
+  # systemd `ListenStream` value for the VPN proxy bind address.
+  vpnProxyListenStream = port: let
+    addr = config.nixarr.vpn.proxyListenAddr;
+    portStr = toString port;
+  in
+    if addr == "" || addr == "*"
+    then portStr
+    else if addr == "0.0.0.0"
+    then "0.0.0.0:${portStr}"
+    else if addr == "::" || addr == "[::]"
+    then "[::]:${portStr}"
+    else if lib.hasPrefix "[" addr && lib.hasSuffix "]" addr
+    then "${addr}:${portStr}"
+    else if lib.hasInfix ":" addr
+    then "[${addr}]:${portStr}"
+    else "${addr}:${portStr}";
+
+  # Expose a VPN-confined service's UI on the configured proxy address.
+  mkVpnProxy = {name, port}: let
+    portStr = toString port;
+  in {
+    systemd = lib.mkIf (config.nixarr.vpn.proxyImpl == "socket-proxyd") {
+      sockets."${name}-vpn" = {
+        wantedBy = ["sockets.target"];
+        listenStreams = [(vpnProxyListenStream port)];
+        socketConfig.FreeBind = true;
+      };
+      services."${name}-vpn" = {
+        description = "TCP relay for ${name} VPN UI";
+        requires = ["${name}-vpn.socket"];
+        after = ["network-online.target"];
+        serviceConfig = {
+          ExecStart = "${config.systemd.package}/lib/systemd/systemd-socket-proxyd 192.168.15.1:${portStr}";
+          Restart = "on-failure";
+          RestartSec = "5s";
+        };
+      };
+    };
+    services.nginx = lib.mkIf (config.nixarr.vpn.proxyImpl == "nginx") {
+      enable = true;
+      recommendedTlsSettings = true;
+      recommendedOptimisation = true;
+      recommendedGzipSettings = true;
+      virtualHosts."127.0.0.1:${portStr}" = {
+        listen = [
+          {
+            addr = config.nixarr.vpn.proxyListenAddr;
+            port = port;
+          }
+        ];
+        locations."/" = {
+          recommendedProxySettings = true;
+          proxyWebsockets = true;
+          proxyPass = "http://192.168.15.1:${portStr}";
+        };
+      };
+    };
+  };
 
   # URL embedded into VPN-confined apps to reach a sibling in the same namespace.
   mkArrLocalUrl = service: let
@@ -181,9 +244,11 @@ in {
     mkArrLocalUrl
     mkArrProxyUrl
     proxyClientHost
+    mkVpnProxy
     secretFileType
     serviceProxyHost
     toKebabSentenceCase
+    vpnProxyListenStream
     waitForService
     waitForArrService
     ;
