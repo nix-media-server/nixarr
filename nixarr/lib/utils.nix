@@ -22,6 +22,34 @@
     writeShellApplication
     ;
 
+  # The nginx proxy for VPN-confined services listens on nixarr.vpn.proxyListenAddr, which is a bind address.
+  # Map wildcards to the loopback of the same address family and bracket bare IPv6 literals.
+  proxyClientHost = let
+    addr = config.nixarr.vpn.proxyListenAddr;
+  in
+    if addr == "0.0.0.0" || addr == "*" || addr == ""
+    then "127.0.0.1"
+    else if addr == "::" || addr == "[::]"
+    then "[::1]"
+    else if lib.hasPrefix "[" addr && lib.hasSuffix "]" addr
+    then addr
+    else if lib.hasInfix ":" addr
+    then "[${addr}]"
+    else addr;
+
+  # Address a client uses to reach a service.
+  serviceProxyHost = service:
+    if config.nixarr.${service}.vpn.enable or false
+    then proxyClientHost
+    else "127.0.0.1";
+
+  # URL for callers in the root namespace to reach a proxied *arr.
+  mkArrProxyUrl = service: let
+    port = config.nixarr.${service}.port;
+    urlBase = config.services.${service}.settings.server.urlBase or "";
+  in "http://${serviceProxyHost service}:${toString port}${urlBase}";
+
+  # URL embedded into VPN-confined apps to reach a sibling in the same namespace.
   mkArrLocalUrl = service: let
     port = config.nixarr.${service}.port;
     urlBase = config.services.${service}.settings.server.urlBase or "";
@@ -82,7 +110,7 @@
   waitForArrService = args:
     waitForService (args
       // {
-        url = args.url or mkArrLocalUrl args.service;
+        url = args.url or mkArrProxyUrl args.service;
       });
 
   arrDownloadClientConfigModule = service: let
@@ -151,7 +179,10 @@ in {
     arrFieldsType
     arrServiceNames
     mkArrLocalUrl
+    mkArrProxyUrl
+    proxyClientHost
     secretFileType
+    serviceProxyHost
     toKebabSentenceCase
     waitForService
     waitForArrService

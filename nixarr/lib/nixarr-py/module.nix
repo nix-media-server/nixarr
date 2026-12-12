@@ -23,14 +23,14 @@
   inherit
     (nixarr-utils)
     arrServiceNames
-    mkArrLocalUrl
+    mkArrProxyUrl
     ;
 
   cfg = config.nixarr;
 
   nixarr-py-config = let
     arrs = genAttrs arrServiceNames (serviceName: {
-      base_url = mkArrLocalUrl serviceName;
+      base_url = mkArrProxyUrl serviceName;
       api_key_file = "${cfg.stateDir}/secrets/${serviceName}.api-key";
     });
     jellyfin = optionalAttrs (cfg.jellyfin.enable && cfg.jellyfin.api.enable) {
