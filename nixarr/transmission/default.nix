@@ -118,10 +118,10 @@ in {
     extraAllowedIps = mkOption {
       type = with types; listOf str;
       default = [];
-      example = ["10.19.5.10"];
+      example = ["10.19.5.10" "fd10:10:10:1:*"];
       description = ''
         Extra IP addresses allowed to access the Transmission RPC. By default
-        `192.168.*` and `127.0.0.1` (localhost) are allowed, but if your
+        `192.168.*`, `127.0.0.1`, `[::1]`, and `10.*` are allowed, but if your
         local network has a weird ip for some reason, you can add it here.
       '';
     };
@@ -408,12 +408,12 @@ in {
 
           rpc-bind-address =
             if cfg.vpn.enable
-            then "192.168.15.1"
+            then "::"
             else "0.0.0.0";
           rpc-port = cfg.uiPort;
           rpc-whitelist-enabled = true;
           rpc-whitelist = strings.concatStringsSep "," ([
-              "127.0.0.1,192.168.*,10.*" # Defaults
+              "127.0.0.1" "::1" "192.168.*" "10.*" # Defaults
             ]
             ++ cfg.extraAllowedIps);
           rpc-authentication-required = false;

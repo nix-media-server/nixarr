@@ -172,7 +172,7 @@ in {
           environment = {
             FLASK_HOST =
               if cfg.vpn.enable
-              then "192.168.15.1"
+              then "[::]"
               else cfg.host;
             FLASK_PORT = cfg.port;
             CONFIG_DIR = cfg.stateDir;

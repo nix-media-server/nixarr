@@ -249,8 +249,9 @@ in {
             if cfg.openFirewall
             then "0.0.0.0"
             else if cfg.vpn.enable
-            then "192.168.15.1"
+            then "::"
             else "127.0.0.1";
+          ipv6_hosting = cfg.vpn.enable;
           port = cfg.guiPort;
           download_dir = "${nixarr.mediaDir}/usenet/.incomplete";
           complete_dir = "${nixarr.mediaDir}/usenet/manual";
@@ -347,8 +348,9 @@ in {
               if cfg.openFirewall
               then "0.0.0.0"
               else if cfg.vpn.enable
-              then "192.168.15.1"
+              then "::"
               else "127.0.0.1";
+            ipv6_hosting = cfg.vpn.enable;
             port = cfg.guiPort;
             download_dir = "${cfg.incompleteDir}/usenet/.incomplete";
             complete_dir = "${nixarr.mediaDir}/usenet/manual";
