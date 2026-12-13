@@ -83,68 +83,69 @@ in {
     };
   };
 
-  config = mkIf (nixarr.enable && cfg.enable) (mkMerge [{
-    assertions = [
-      {
-        assertion = cfg.vpn.enable -> nixarr.vpn.enable;
-        message = ''
-          The nixarr.lidarr.vpn.enable option requires the
-          nixarr.vpn.enable option to be set, but it was not.
-        '';
-      }
-      {
-        assertion = cfg.vpn.proxy.enable -> cfg.vpn.enable;
-        message = ''
-          The nixarr.lidarr.vpn.proxy.enable option requires the
-          nixarr.lidarr.vpn.enable option to be set, but it was not.
-        '';
-      }
-    ];
-
-    users = {
-      groups.${globals.lidarr.group}.gid = globals.gids.${globals.lidarr.group};
-      users.${globals.lidarr.user} = {
-        isSystemUser = true;
-        group = globals.lidarr.group;
-        uid = globals.uids.${globals.lidarr.user};
-      };
-    };
-
-    systemd.tmpfiles.rules = [
-      "d '${nixarr.mediaDir}/library'        0775 ${globals.libraryOwner.user} ${globals.libraryOwner.group} - -"
-      "d '${nixarr.mediaDir}/library/music'  0775 ${globals.libraryOwner.user} ${globals.libraryOwner.group} - -"
-    ];
-
-    services.lidarr = {
-      enable = cfg.enable;
-      package = cfg.package;
-      user = globals.lidarr.user;
-      group = globals.lidarr.group;
-      settings.server.port = cfg.port;
-      openFirewall = cfg.openFirewall;
-      dataDir = cfg.stateDir;
-    };
-
-    # Set UMask to 0002 so directories are created with group write permission (775)
-    # This allows other services in the media group (like Jellyfin) to modify files
-    systemd.services.lidarr.serviceConfig.UMask = lib.mkForce "0002";
-
-    # Enable and specify VPN namespace to confine service in.
-    systemd.services.lidarr.vpnConfinement = mkIf cfg.vpn.enable {
-      enable = true;
-      vpnNamespace = "wg";
-    };
-
-    # Port mappings
-    # TODO: openports
-    vpnNamespaces.wg = mkIf cfg.vpn.enable {
-      portMappings = [
+  config = mkIf (nixarr.enable && cfg.enable) (mkMerge [
+    {
+      assertions = [
         {
-          from = cfg.port;
-          to = cfg.port;
+          assertion = cfg.vpn.enable -> nixarr.vpn.enable;
+          message = ''
+            The nixarr.lidarr.vpn.enable option requires the
+            nixarr.vpn.enable option to be set, but it was not.
+          '';
+        }
+        {
+          assertion = cfg.vpn.proxy.enable -> cfg.vpn.enable;
+          message = ''
+            The nixarr.lidarr.vpn.proxy.enable option requires the
+            nixarr.lidarr.vpn.enable option to be set, but it was not.
+          '';
         }
       ];
-    };
+
+      users = {
+        groups.${globals.lidarr.group}.gid = globals.gids.${globals.lidarr.group};
+        users.${globals.lidarr.user} = {
+          isSystemUser = true;
+          group = globals.lidarr.group;
+          uid = globals.uids.${globals.lidarr.user};
+        };
+      };
+
+      systemd.tmpfiles.rules = [
+        "d '${nixarr.mediaDir}/library'        0775 ${globals.libraryOwner.user} ${globals.libraryOwner.group} - -"
+        "d '${nixarr.mediaDir}/library/music'  0775 ${globals.libraryOwner.user} ${globals.libraryOwner.group} - -"
+      ];
+
+      services.lidarr = {
+        enable = cfg.enable;
+        package = cfg.package;
+        user = globals.lidarr.user;
+        group = globals.lidarr.group;
+        settings.server.port = cfg.port;
+        openFirewall = cfg.openFirewall;
+        dataDir = cfg.stateDir;
+      };
+
+      # Set UMask to 0002 so directories are created with group write permission (775)
+      # This allows other services in the media group (like Jellyfin) to modify files
+      systemd.services.lidarr.serviceConfig.UMask = lib.mkForce "0002";
+
+      # Enable and specify VPN namespace to confine service in.
+      systemd.services.lidarr.vpnConfinement = mkIf cfg.vpn.enable {
+        enable = true;
+        vpnNamespace = "wg";
+      };
+
+      # Port mappings
+      # TODO: openports
+      vpnNamespaces.wg = mkIf cfg.vpn.enable {
+        portMappings = [
+          {
+            from = cfg.port;
+            to = cfg.port;
+          }
+        ];
+      };
     }
 
     (mkIf cfg.vpn.proxy.enable (nixarr-utils.mkVpnProxy {

@@ -143,173 +143,174 @@ in {
     };
   };
 
-  config = mkIf (cfg.enable && cfg.exporters.enable) (mkMerge [{
-    # Configure Prometheus exporters
-    services.prometheus = {
-      exporters = {
-        # Enable exportarr for each supported service if it's enabled
-        exportarr-sonarr = mkIf (shouldEnableExporter "sonarr") {
-          enable = true;
-          url = "http://127.0.0.1:8989";
-          apiKeyFile = "${cfg.stateDir}/secrets/sonarr.api-key";
-          port = cfg.sonarr.exporter.port;
-          listenAddress =
-            if isVpnConfined "sonarr"
-            then "0.0.0.0"
-            else cfg.sonarr.exporter.listenAddr;
-        };
+  config = mkIf (cfg.enable && cfg.exporters.enable) (mkMerge [
+    {
+      # Configure Prometheus exporters
+      services.prometheus = {
+        exporters = {
+          # Enable exportarr for each supported service if it's enabled
+          exportarr-sonarr = mkIf (shouldEnableExporter "sonarr") {
+            enable = true;
+            url = "http://127.0.0.1:8989";
+            apiKeyFile = "${cfg.stateDir}/secrets/sonarr.api-key";
+            port = cfg.sonarr.exporter.port;
+            listenAddress =
+              if isVpnConfined "sonarr"
+              then "0.0.0.0"
+              else cfg.sonarr.exporter.listenAddr;
+          };
 
-        exportarr-radarr = mkIf (shouldEnableExporter "radarr") {
-          enable = true;
-          url = "http://127.0.0.1:7878";
-          apiKeyFile = "${cfg.stateDir}/secrets/radarr.api-key";
-          port = cfg.radarr.exporter.port;
-          listenAddress =
-            if isVpnConfined "radarr"
-            then "0.0.0.0"
-            else cfg.radarr.exporter.listenAddr;
-        };
+          exportarr-radarr = mkIf (shouldEnableExporter "radarr") {
+            enable = true;
+            url = "http://127.0.0.1:7878";
+            apiKeyFile = "${cfg.stateDir}/secrets/radarr.api-key";
+            port = cfg.radarr.exporter.port;
+            listenAddress =
+              if isVpnConfined "radarr"
+              then "0.0.0.0"
+              else cfg.radarr.exporter.listenAddr;
+          };
 
-        exportarr-lidarr = mkIf (shouldEnableExporter "lidarr") {
-          enable = true;
-          url = "http://127.0.0.1:8686";
-          apiKeyFile = "${cfg.stateDir}/secrets/lidarr.api-key";
-          port = cfg.lidarr.exporter.port;
-          listenAddress =
-            if isVpnConfined "lidarr"
-            then "0.0.0.0"
-            else cfg.lidarr.exporter.listenAddr;
-        };
+          exportarr-lidarr = mkIf (shouldEnableExporter "lidarr") {
+            enable = true;
+            url = "http://127.0.0.1:8686";
+            apiKeyFile = "${cfg.stateDir}/secrets/lidarr.api-key";
+            port = cfg.lidarr.exporter.port;
+            listenAddress =
+              if isVpnConfined "lidarr"
+              then "0.0.0.0"
+              else cfg.lidarr.exporter.listenAddr;
+          };
 
-        exportarr-prowlarr = mkIf (shouldEnableExporter "prowlarr") {
-          enable = true;
-          url = "http://127.0.0.1:9696";
-          apiKeyFile = "${cfg.stateDir}/secrets/prowlarr.api-key";
-          port = cfg.prowlarr.exporter.port;
-          listenAddress =
-            if isVpnConfined "prowlarr"
-            then "0.0.0.0"
-            else cfg.prowlarr.exporter.listenAddr;
-        };
+          exportarr-prowlarr = mkIf (shouldEnableExporter "prowlarr") {
+            enable = true;
+            url = "http://127.0.0.1:9696";
+            apiKeyFile = "${cfg.stateDir}/secrets/prowlarr.api-key";
+            port = cfg.prowlarr.exporter.port;
+            listenAddress =
+              if isVpnConfined "prowlarr"
+              then "0.0.0.0"
+              else cfg.prowlarr.exporter.listenAddr;
+          };
 
-        # Enable node and systemd exporters by default
-        node = {
-          enable = true;
-          enabledCollectors = ["systemd" "tcpstat" "network_route"];
-        };
-        systemd.enable = true;
+          # Enable node and systemd exporters by default
+          node = {
+            enable = true;
+            enabledCollectors = ["systemd" "tcpstat" "network_route"];
+          };
+          systemd.enable = true;
 
-        # Configure wireguard exporter
-        wireguard = mkIf shouldEnableWireguardExporter {
-          enable = true;
-          openFirewall = false;
-          port = cfg.wireguard.exporter.port;
-          listenAddress = cfg.wireguard.exporter.listenAddr;
+          # Configure wireguard exporter
+          wireguard = mkIf shouldEnableWireguardExporter {
+            enable = true;
+            openFirewall = false;
+            port = cfg.wireguard.exporter.port;
+            listenAddress = cfg.wireguard.exporter.listenAddr;
+          };
         };
       };
-    };
 
-    # Add systemd services for VPN-confined exporters
-    systemd.services = mkMerge [
-      # VPN-confined exporters
-      (mkIf cfg.vpn.enable (
-        let
-          # Create VPN-confined exporter services for each Arr service
-          makeVpnExporterService = service:
-            mkIf (isVpnConfined service && shouldEnableExporter service) {
-              "prometheus-exportarr-${service}-exporter" = {
-                vpnConfinement = {
-                  enable = true;
-                  vpnNamespace = "wg";
-                };
-                # Add dependency on API key extraction
-                after = ["${service}-api.service"];
-                requires = ["${service}-api.service"];
-                serviceConfig = {
-                  DynamicUser = true;
-                  SupplementaryGroups = ["${service}-api"];
-                };
-              };
-            };
-        in
-          lib.mkMerge [
-            (makeVpnExporterService "sonarr")
-            (makeVpnExporterService "radarr")
-            (makeVpnExporterService "lidarr")
-            (makeVpnExporterService "prowlarr")
-            {
-              # Add wireguard exporter to the VPN namespace so that it can access wireguard
-              prometheus-wireguard-exporter = {
-                vpnConfinement = {
-                  enable = true;
-                  vpnNamespace = "wg";
-                };
-                serviceConfig = {
-                  DynamicUser = true;
+      # Add systemd services for VPN-confined exporters
+      systemd.services = mkMerge [
+        # VPN-confined exporters
+        (mkIf cfg.vpn.enable (
+          let
+            # Create VPN-confined exporter services for each Arr service
+            makeVpnExporterService = service:
+              mkIf (isVpnConfined service && shouldEnableExporter service) {
+                "prometheus-exportarr-${service}-exporter" = {
+                  vpnConfinement = {
+                    enable = true;
+                    vpnNamespace = "wg";
+                  };
+                  # Add dependency on API key extraction
+                  after = ["${service}-api.service"];
+                  requires = ["${service}-api.service"];
+                  serviceConfig = {
+                    DynamicUser = true;
+                    SupplementaryGroups = ["${service}-api"];
+                  };
                 };
               };
-            }
-          ]
-      ))
+          in
+            lib.mkMerge [
+              (makeVpnExporterService "sonarr")
+              (makeVpnExporterService "radarr")
+              (makeVpnExporterService "lidarr")
+              (makeVpnExporterService "prowlarr")
+              {
+                # Add wireguard exporter to the VPN namespace so that it can access wireguard
+                prometheus-wireguard-exporter = {
+                  vpnConfinement = {
+                    enable = true;
+                    vpnNamespace = "wg";
+                  };
+                  serviceConfig = {
+                    DynamicUser = true;
+                  };
+                };
+              }
+            ]
+        ))
 
-      # Add dependencies for non-VPN exporters
-      {
-        "prometheus-exportarr-sonarr-exporter" = mkIf (shouldEnableExporter "sonarr" && !isVpnConfined "sonarr") {
-          after = ["sonarr-api.service"];
-          requires = ["sonarr-api.service"];
-          serviceConfig.SupplementaryGroups = ["sonarr-api"];
-        };
-        "prometheus-exportarr-radarr-exporter" = mkIf (shouldEnableExporter "radarr" && !isVpnConfined "radarr") {
-          after = ["radarr-api.service"];
-          requires = ["radarr-api.service"];
-          serviceConfig.SupplementaryGroups = ["radarr-api"];
-        };
-        "prometheus-exportarr-lidarr-exporter" = mkIf (shouldEnableExporter "lidarr" && !isVpnConfined "lidarr") {
-          after = ["lidarr-api.service"];
-          requires = ["lidarr-api.service"];
-          serviceConfig.SupplementaryGroups = ["lidarr-api"];
-        };
-        "prometheus-exportarr-prowlarr-exporter" = mkIf (shouldEnableExporter "prowlarr" && !isVpnConfined "prowlarr") {
-          after = ["prowlarr-api.service"];
-          requires = ["prowlarr-api.service"];
-          serviceConfig.SupplementaryGroups = ["prowlarr-api"];
-        };
-      }
-    ];
+        # Add dependencies for non-VPN exporters
+        {
+          "prometheus-exportarr-sonarr-exporter" = mkIf (shouldEnableExporter "sonarr" && !isVpnConfined "sonarr") {
+            after = ["sonarr-api.service"];
+            requires = ["sonarr-api.service"];
+            serviceConfig.SupplementaryGroups = ["sonarr-api"];
+          };
+          "prometheus-exportarr-radarr-exporter" = mkIf (shouldEnableExporter "radarr" && !isVpnConfined "radarr") {
+            after = ["radarr-api.service"];
+            requires = ["radarr-api.service"];
+            serviceConfig.SupplementaryGroups = ["radarr-api"];
+          };
+          "prometheus-exportarr-lidarr-exporter" = mkIf (shouldEnableExporter "lidarr" && !isVpnConfined "lidarr") {
+            after = ["lidarr-api.service"];
+            requires = ["lidarr-api.service"];
+            serviceConfig.SupplementaryGroups = ["lidarr-api"];
+          };
+          "prometheus-exportarr-prowlarr-exporter" = mkIf (shouldEnableExporter "prowlarr" && !isVpnConfined "prowlarr") {
+            after = ["prowlarr-api.service"];
+            requires = ["prowlarr-api.service"];
+            serviceConfig.SupplementaryGroups = ["prowlarr-api"];
+          };
+        }
+      ];
 
-    # Add port mappings for VPN-confined exporters
-    vpnNamespaces.wg = mkIf cfg.vpn.enable {
-      portMappings =
-        (optional (shouldEnableExporter "sonarr" && isVpnConfined "sonarr") {
-          from = cfg.sonarr.exporter.port;
-          to = cfg.sonarr.exporter.port;
-        })
-        ++ (optional (shouldEnableExporter "radarr" && isVpnConfined "radarr") {
-          from = cfg.radarr.exporter.port;
-          to = cfg.radarr.exporter.port;
-        })
-        ++ (optional (shouldEnableExporter "lidarr" && isVpnConfined "lidarr") {
-          from = cfg.lidarr.exporter.port;
-          to = cfg.lidarr.exporter.port;
-        })
-        ++ (optional (shouldEnableExporter "prowlarr" && isVpnConfined "prowlarr") {
-          from = cfg.prowlarr.exporter.port;
-          to = cfg.prowlarr.exporter.port;
-        })
-        ++ (optional shouldEnableWireguardExporter {
-          from = cfg.wireguard.exporter.port;
-          to = cfg.wireguard.exporter.port;
-        });
-    };
+      # Add port mappings for VPN-confined exporters
+      vpnNamespaces.wg = mkIf cfg.vpn.enable {
+        portMappings =
+          (optional (shouldEnableExporter "sonarr" && isVpnConfined "sonarr") {
+            from = cfg.sonarr.exporter.port;
+            to = cfg.sonarr.exporter.port;
+          })
+          ++ (optional (shouldEnableExporter "radarr" && isVpnConfined "radarr") {
+            from = cfg.radarr.exporter.port;
+            to = cfg.radarr.exporter.port;
+          })
+          ++ (optional (shouldEnableExporter "lidarr" && isVpnConfined "lidarr") {
+            from = cfg.lidarr.exporter.port;
+            to = cfg.lidarr.exporter.port;
+          })
+          ++ (optional (shouldEnableExporter "prowlarr" && isVpnConfined "prowlarr") {
+            from = cfg.prowlarr.exporter.port;
+            to = cfg.prowlarr.exporter.port;
+          })
+          ++ (optional shouldEnableWireguardExporter {
+            from = cfg.wireguard.exporter.port;
+            to = cfg.wireguard.exporter.port;
+          });
+      };
 
-    # Open firewall ports for non-VPN exporters
-    networking.firewall.allowedTCPPorts = mkIf (!cfg.vpn.enable) (
-      (optional (shouldEnableExporter "sonarr" && !isVpnConfined "sonarr") cfg.sonarr.exporter.port)
-      ++ (optional (shouldEnableExporter "radarr" && !isVpnConfined "radarr") cfg.radarr.exporter.port)
-      ++ (optional (shouldEnableExporter "lidarr" && !isVpnConfined "lidarr") cfg.lidarr.exporter.port)
-      ++ (optional (shouldEnableExporter "prowlarr" && !isVpnConfined "prowlarr") cfg.prowlarr.exporter.port)
-      ++ (optional shouldEnableWireguardExporter cfg.wireguard.exporter.port)
-    );
+      # Open firewall ports for non-VPN exporters
+      networking.firewall.allowedTCPPorts = mkIf (!cfg.vpn.enable) (
+        (optional (shouldEnableExporter "sonarr" && !isVpnConfined "sonarr") cfg.sonarr.exporter.port)
+        ++ (optional (shouldEnableExporter "radarr" && !isVpnConfined "radarr") cfg.radarr.exporter.port)
+        ++ (optional (shouldEnableExporter "lidarr" && !isVpnConfined "lidarr") cfg.lidarr.exporter.port)
+        ++ (optional (shouldEnableExporter "prowlarr" && !isVpnConfined "prowlarr") cfg.prowlarr.exporter.port)
+        ++ (optional shouldEnableWireguardExporter cfg.wireguard.exporter.port)
+      );
     }
 
     (mkIf shouldEnableWireguardExporter (nixarr-utils.mkVpnProxy {

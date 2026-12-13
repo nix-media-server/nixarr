@@ -95,58 +95,58 @@ in {
     };
   };
 
-  config = mkIf (nixarr.enable && cfg.enable) (mkMerge [{
-    assertions = [
-      {
-        assertion = cfg.vpn.enable -> nixarr.vpn.enable;
-        message = ''
-          The nixarr.shelfmark.vpn.enable option requires the
-          nixarr.vpn.enable option to be set, but it was not.
-        '';
-      }
-      {
-        assertion = cfg.vpn.proxy.enable -> cfg.vpn.enable;
-        message = ''
-          The nixarr.shelfmark.vpn.proxy.enable option requires the
-          nixarr.shelfmark.vpn.enable option to be set, but it was not.
-        '';
-      }
-      {
-        assertion = options.services ? shelfmark;
-        message = ''
-          You have tried to set nixarr.shelfmark.enable = true,
-          but your nixpkgs version does not contain a shelfmark
-          module.
+  config = mkIf (nixarr.enable && cfg.enable) (mkMerge [
+    {
+      assertions = [
+        {
+          assertion = cfg.vpn.enable -> nixarr.vpn.enable;
+          message = ''
+            The nixarr.shelfmark.vpn.enable option requires the
+            nixarr.vpn.enable option to be set, but it was not.
+          '';
+        }
+        {
+          assertion = cfg.vpn.proxy.enable -> cfg.vpn.enable;
+          message = ''
+            The nixarr.shelfmark.vpn.proxy.enable option requires the
+            nixarr.shelfmark.vpn.enable option to be set, but it was not.
+          '';
+        }
+        {
+          assertion = options.services ? shelfmark;
+          message = ''
+            You have tried to set nixarr.shelfmark.enable = true,
+            but your nixpkgs version does not contain a shelfmark
+            module.
 
-          Shelfmark is present in nixpkgs from 26.05 onwards.
+            Shelfmark is present in nixpkgs from 26.05 onwards.
 
-          You may either
-          - Upgrade your nixpkgs version to at least 26.05, or
-          - Add unstable nixpkgs as an additional dependency and import
-            ''${nixpkgs-unstable.path}/nixos/modules/services/misc/shelfmark.nix
-        '';
-      }
-    ];
+            You may either
+            - Upgrade your nixpkgs version to at least 26.05, or
+            - Add unstable nixpkgs as an additional dependency and import
+              ''${nixpkgs-unstable.path}/nixos/modules/services/misc/shelfmark.nix
+          '';
+        }
+      ];
 
-    users = {
-      groups.${globals.shelfmark.group}.gid = globals.gids.${globals.shelfmark.group};
-      users.${globals.shelfmark.user} = {
-        isSystemUser = true;
-        group = globals.shelfmark.group;
-        uid = globals.uids.${globals.shelfmark.user};
+      users = {
+        groups.${globals.shelfmark.group}.gid = globals.gids.${globals.shelfmark.group};
+        users.${globals.shelfmark.user} = {
+          isSystemUser = true;
+          group = globals.shelfmark.group;
+          uid = globals.uids.${globals.shelfmark.user};
+        };
       };
-    };
 
-    systemd.tmpfiles.rules = [
-      "d '${cfg.stateDir}' 0700 ${globals.shelfmark.user} root - -"
+      systemd.tmpfiles.rules = [
+        "d '${cfg.stateDir}' 0700 ${globals.shelfmark.user} root - -"
 
-      "d '${nixarr.mediaDir}/library'            0775 ${globals.libraryOwner.user} ${globals.libraryOwner.group} - -"
-      "d '${nixarr.mediaDir}/library/books'      0775 ${globals.libraryOwner.user} ${globals.libraryOwner.group} - -"
-      "d '${nixarr.mediaDir}/library/audiobooks' 0775 ${globals.libraryOwner.user} ${globals.libraryOwner.group} - -"
-    ];
+        "d '${nixarr.mediaDir}/library'            0775 ${globals.libraryOwner.user} ${globals.libraryOwner.group} - -"
+        "d '${nixarr.mediaDir}/library/books'      0775 ${globals.libraryOwner.user} ${globals.libraryOwner.group} - -"
+        "d '${nixarr.mediaDir}/library/audiobooks' 0775 ${globals.libraryOwner.user} ${globals.libraryOwner.group} - -"
+      ];
 
-    services =
-      lib.optionalAttrs (options.services ? shelfmark) {
+      services = lib.optionalAttrs (options.services ? shelfmark) {
         shelfmark = {
           enable = true;
           package = cfg.package;
@@ -162,28 +162,28 @@ in {
         };
       };
 
-    systemd.services.shelfmark.serviceConfig = {
-      DynamicUser = mkForce false;
-      User = globals.shelfmark.user;
-      Group = globals.shelfmark.group;
-      StateDirectory = mkForce "";
-      ReadWritePaths = [cfg.stateDir nixarr.mediaDir];
-      UMask = mkForce "0002";
-    };
+      systemd.services.shelfmark.serviceConfig = {
+        DynamicUser = mkForce false;
+        User = globals.shelfmark.user;
+        Group = globals.shelfmark.group;
+        StateDirectory = mkForce "";
+        ReadWritePaths = [cfg.stateDir nixarr.mediaDir];
+        UMask = mkForce "0002";
+      };
 
-    systemd.services.shelfmark.vpnConfinement = mkIf cfg.vpn.enable {
-      enable = true;
-      vpnNamespace = "wg";
-    };
+      systemd.services.shelfmark.vpnConfinement = mkIf cfg.vpn.enable {
+        enable = true;
+        vpnNamespace = "wg";
+      };
 
-    vpnNamespaces.wg = mkIf cfg.vpn.enable {
-      portMappings = [
-        {
-          from = cfg.port;
-          to = cfg.port;
-        }
-      ];
-    };
+      vpnNamespaces.wg = mkIf cfg.vpn.enable {
+        portMappings = [
+          {
+            from = cfg.port;
+            to = cfg.port;
+          }
+        ];
+      };
     }
 
     (mkIf cfg.vpn.proxy.enable (nixarr-utils.mkVpnProxy {

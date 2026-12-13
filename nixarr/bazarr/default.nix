@@ -84,82 +84,82 @@ in {
     };
   };
 
-  config = mkIf (nixarr.enable && cfg.enable) (mkMerge [{
-    assertions = [
-      {
-        assertion = cfg.vpn.enable -> nixarr.vpn.enable;
-        message = ''
-          The nixarr.bazarr.vpn.enable option requires the
-          nixarr.vpn.enable option to be set, but it was not.
-        '';
-      }
-      {
-        assertion = cfg.vpn.proxy.enable -> cfg.vpn.enable;
-        message = ''
-          The nixarr.bazarr.vpn.proxy.enable option requires the
-          nixarr.bazarr.vpn.enable option to be set, but it was not.
-        '';
-      }
-    ];
-
-    systemd.tmpfiles.rules = [
-      "d '${cfg.stateDir}' 0700 ${globals.bazarr.user} root - -"
-    ];
-
-    systemd.services.bazarr = {
-      description = "bazarr";
-      after = ["network.target"];
-      wantedBy = ["multi-user.target"];
-
-      serviceConfig = {
-        Type = "simple";
-        User = globals.bazarr.user;
-        Group = globals.bazarr.group;
-        # Set UMask to 0002 so directories are created with group write permission (775)
-        # This allows other services in the media group (like Jellyfin) to modify files
-        UMask = "0002";
-        SyslogIdentifier = "bazarr";
-        ExecStart = pkgs.writeShellScript "start-bazarr" ''
-          ${cfg.package}/bin/bazarr \
-            --config '${cfg.stateDir}' \
-            --port ${toString cfg.port} \
-            --no-update True
-        '';
-        Restart = "on-failure";
-        KillSignal = "SIGINT";
-        SuccessExitStatus = "0 156";
-      };
-    };
-
-    networking.firewall = mkIf cfg.openFirewall {
-      allowedTCPPorts = [cfg.port];
-    };
-
-    users = {
-      groups.${globals.bazarr.group}.gid = globals.gids.${globals.bazarr.group};
-      users.${globals.bazarr.user} = {
-        isSystemUser = true;
-        group = globals.bazarr.group;
-        uid = globals.uids.${globals.bazarr.user};
-      };
-    };
-
-    # Enable and specify VPN namespace to confine service in.
-    systemd.services.bazarr.vpnConfinement = mkIf cfg.vpn.enable {
-      enable = true;
-      vpnNamespace = "wg";
-    };
-
-    # Port mappings
-    vpnNamespaces.wg = mkIf cfg.vpn.enable {
-      portMappings = [
+  config = mkIf (nixarr.enable && cfg.enable) (mkMerge [
+    {
+      assertions = [
         {
-          from = cfg.port;
-          to = cfg.port;
+          assertion = cfg.vpn.enable -> nixarr.vpn.enable;
+          message = ''
+            The nixarr.bazarr.vpn.enable option requires the
+            nixarr.vpn.enable option to be set, but it was not.
+          '';
+        }
+        {
+          assertion = cfg.vpn.proxy.enable -> cfg.vpn.enable;
+          message = ''
+            The nixarr.bazarr.vpn.proxy.enable option requires the
+            nixarr.bazarr.vpn.enable option to be set, but it was not.
+          '';
         }
       ];
-    };
 
+      systemd.tmpfiles.rules = [
+        "d '${cfg.stateDir}' 0700 ${globals.bazarr.user} root - -"
+      ];
+
+      systemd.services.bazarr = {
+        description = "bazarr";
+        after = ["network.target"];
+        wantedBy = ["multi-user.target"];
+
+        serviceConfig = {
+          Type = "simple";
+          User = globals.bazarr.user;
+          Group = globals.bazarr.group;
+          # Set UMask to 0002 so directories are created with group write permission (775)
+          # This allows other services in the media group (like Jellyfin) to modify files
+          UMask = "0002";
+          SyslogIdentifier = "bazarr";
+          ExecStart = pkgs.writeShellScript "start-bazarr" ''
+            ${cfg.package}/bin/bazarr \
+              --config '${cfg.stateDir}' \
+              --port ${toString cfg.port} \
+              --no-update True
+          '';
+          Restart = "on-failure";
+          KillSignal = "SIGINT";
+          SuccessExitStatus = "0 156";
+        };
+      };
+
+      networking.firewall = mkIf cfg.openFirewall {
+        allowedTCPPorts = [cfg.port];
+      };
+
+      users = {
+        groups.${globals.bazarr.group}.gid = globals.gids.${globals.bazarr.group};
+        users.${globals.bazarr.user} = {
+          isSystemUser = true;
+          group = globals.bazarr.group;
+          uid = globals.uids.${globals.bazarr.user};
+        };
+      };
+
+      # Enable and specify VPN namespace to confine service in.
+      systemd.services.bazarr.vpnConfinement = mkIf cfg.vpn.enable {
+        enable = true;
+        vpnNamespace = "wg";
+      };
+
+      # Port mappings
+      vpnNamespaces.wg = mkIf cfg.vpn.enable {
+        portMappings = [
+          {
+            from = cfg.port;
+            to = cfg.port;
+          }
+        ];
+      };
     }
 
     (mkIf cfg.vpn.proxy.enable (nixarr-utils.mkVpnProxy {

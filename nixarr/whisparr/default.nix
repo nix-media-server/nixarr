@@ -83,63 +83,64 @@ in {
     };
   };
 
-  config = mkIf (nixarr.enable && cfg.enable) (mkMerge [{
-    assertions = [
-      {
-        assertion = cfg.vpn.enable -> nixarr.vpn.enable;
-        message = ''
-          The nixarr.whisparr.vpn.enable option requires the
-          nixarr.vpn.enable option to be set, but it was not.
-        '';
-      }
-      {
-        assertion = cfg.vpn.proxy.enable -> cfg.vpn.enable;
-        message = ''
-          The nixarr.whisparr.vpn.proxy.enable option requires the
-          nixarr.whisparr.vpn.enable option to be set, but it was not.
-        '';
-      }
-    ];
-
-    users = {
-      groups.${globals.whisparr.group}.gid = globals.gids.${globals.whisparr.group};
-      users.${globals.whisparr.user} = {
-        isSystemUser = true;
-        group = globals.whisparr.group;
-        uid = globals.uids.${globals.whisparr.user};
-      };
-    };
-
-    systemd.tmpfiles.rules = [
-      "d '${nixarr.mediaDir}/library'        0775 ${globals.libraryOwner.user} ${globals.libraryOwner.group} - -"
-      "d '${nixarr.mediaDir}/library/xxx'    0775 ${globals.libraryOwner.user} ${globals.libraryOwner.group} - -"
-    ];
-
-    services.whisparr = {
-      enable = cfg.enable;
-      package = cfg.package;
-      user = globals.whisparr.user;
-      group = globals.whisparr.group;
-      settings.server.port = cfg.port;
-      openFirewall = cfg.openFirewall;
-      dataDir = cfg.stateDir;
-    };
-
-    # Enable and specify VPN namespace to confine service in.
-    systemd.services.whisparr.vpnConfinement = mkIf cfg.vpn.enable {
-      enable = true;
-      vpnNamespace = "wg";
-    };
-
-    # Port mappings
-    vpnNamespaces.wg = mkIf cfg.vpn.enable {
-      portMappings = [
+  config = mkIf (nixarr.enable && cfg.enable) (mkMerge [
+    {
+      assertions = [
         {
-          from = cfg.port;
-          to = cfg.port;
+          assertion = cfg.vpn.enable -> nixarr.vpn.enable;
+          message = ''
+            The nixarr.whisparr.vpn.enable option requires the
+            nixarr.vpn.enable option to be set, but it was not.
+          '';
+        }
+        {
+          assertion = cfg.vpn.proxy.enable -> cfg.vpn.enable;
+          message = ''
+            The nixarr.whisparr.vpn.proxy.enable option requires the
+            nixarr.whisparr.vpn.enable option to be set, but it was not.
+          '';
         }
       ];
-    };
+
+      users = {
+        groups.${globals.whisparr.group}.gid = globals.gids.${globals.whisparr.group};
+        users.${globals.whisparr.user} = {
+          isSystemUser = true;
+          group = globals.whisparr.group;
+          uid = globals.uids.${globals.whisparr.user};
+        };
+      };
+
+      systemd.tmpfiles.rules = [
+        "d '${nixarr.mediaDir}/library'        0775 ${globals.libraryOwner.user} ${globals.libraryOwner.group} - -"
+        "d '${nixarr.mediaDir}/library/xxx'    0775 ${globals.libraryOwner.user} ${globals.libraryOwner.group} - -"
+      ];
+
+      services.whisparr = {
+        enable = cfg.enable;
+        package = cfg.package;
+        user = globals.whisparr.user;
+        group = globals.whisparr.group;
+        settings.server.port = cfg.port;
+        openFirewall = cfg.openFirewall;
+        dataDir = cfg.stateDir;
+      };
+
+      # Enable and specify VPN namespace to confine service in.
+      systemd.services.whisparr.vpnConfinement = mkIf cfg.vpn.enable {
+        enable = true;
+        vpnNamespace = "wg";
+      };
+
+      # Port mappings
+      vpnNamespaces.wg = mkIf cfg.vpn.enable {
+        portMappings = [
+          {
+            from = cfg.port;
+            to = cfg.port;
+          }
+        ];
+      };
     }
 
     (mkIf cfg.vpn.proxy.enable (nixarr-utils.mkVpnProxy {

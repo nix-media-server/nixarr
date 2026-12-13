@@ -54,7 +54,11 @@
   in "http://${serviceProxyHost service}:${toString port}${urlBase}";
 
   # Public HTTPS vhost for a service running on the host outside of the VPN namespace.
-  mkHttpsVhost = {port, domainName, acmeMail}: {
+  mkHttpsVhost = {
+    port,
+    domainName,
+    acmeMail,
+  }: {
     services.nginx = {
       enable = true;
       recommendedTlsSettings = true;
@@ -94,7 +98,10 @@
     else "${addr}:${portStr}";
 
   # Expose a VPN-confined service's UI on the configured proxy address.
-  mkVpnProxy = {name, port}: let
+  mkVpnProxy = {
+    name,
+    port,
+  }: let
     portStr = toString port;
   in {
     systemd = lib.mkIf (config.nixarr.vpn.proxyImpl == "socket-proxyd") {

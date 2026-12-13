@@ -119,100 +119,101 @@ in {
     };
   };
 
-  config = mkIf (nixarr.enable && cfg.enable) (mkMerge [{
-    assertions = [
-      {
-        assertion = cfg.vpn.enable -> nixarr.vpn.enable;
-        message = ''
-          The nixarr.plex.vpn.enable option requires the
-          nixarr.vpn.enable option to be set, but it was not.
-        '';
-      }
-      {
-        assertion = !(cfg.vpn.enable && cfg.expose.https.enable);
-        message = ''
-          The nixarr.plex.vpn.enable option conflicts with the
-          nixarr.plex.expose.https.enable option. You cannot set both.
-        '';
-      }
-      {
-        assertion = cfg.vpn.proxy.enable -> cfg.vpn.enable;
-        message = ''
-          The nixarr.komga.vpn.proxy.enable option requires the
-          nixarr.komga.vpn.enable option to be set, but it was not.
-        '';
-      }
-      {
-        assertion =
-          cfg.expose.https.enable
-          -> (
-            (cfg.expose.https.domainName != null)
-            && (cfg.expose.https.acmeMail != null)
-          );
-        message = ''
-          The nixarr.plex.expose.https.enable option requires the
-          following options to be set, but one of them were not:
-
-          - nixarr.plex.expose.domainName
-          - nixarr.plex.expose.acmeMail
-        '';
-      }
-    ];
-
-    users = {
-      groups.${globals.plex.group}.gid = globals.gids.${globals.plex.group};
-      users.${globals.plex.user} = {
-        isSystemUser = true;
-        group = globals.plex.group;
-        uid = globals.uids.${globals.plex.user};
-      };
-    };
-
-    systemd.tmpfiles.rules = [
-      "d '${nixarr.mediaDir}/library'             0775 ${globals.libraryOwner.user} ${globals.libraryOwner.group} - -"
-      "d '${nixarr.mediaDir}/library/shows'       0775 ${globals.libraryOwner.user} ${globals.libraryOwner.group} - -"
-      "d '${nixarr.mediaDir}/library/movies'      0775 ${globals.libraryOwner.user} ${globals.libraryOwner.group} - -"
-      "d '${nixarr.mediaDir}/library/music'       0775 ${globals.libraryOwner.user} ${globals.libraryOwner.group} - -"
-      "d '${nixarr.mediaDir}/library/books'       0775 ${globals.libraryOwner.user} ${globals.libraryOwner.group} - -"
-      "d '${nixarr.mediaDir}/library/audiobooks'  0775 ${globals.libraryOwner.user} ${globals.libraryOwner.group} - -"
-    ];
-
-    # Always prioritise Plex IO
-    systemd.services.plex.serviceConfig.IOSchedulingPriority = 0;
-
-    services.plex = {
-      enable = cfg.enable;
-      package = cfg.package;
-      user = globals.plex.user;
-      group = globals.plex.group;
-      openFirewall = cfg.openFirewall;
-      dataDir = cfg.stateDir;
-    };
-
-    networking.firewall = mkIf cfg.expose.https.enable {
-      allowedTCPPorts = [80 443];
-    };
-
-    util-nixarr.upnp = mkIf cfg.expose.https.upnp.enable {
-      enable = true;
-      openTcpPorts = [80 443];
-    };
-
-    # Enable and specify VPN namespace to confine service in.
-    systemd.services.plex.vpnConfinement = mkIf cfg.vpn.enable {
-      enable = true;
-      vpnNamespace = "wg";
-    };
-
-    # Port mappings
-    vpnNamespaces.wg = mkIf cfg.vpn.enable {
-      portMappings = [
+  config = mkIf (nixarr.enable && cfg.enable) (mkMerge [
+    {
+      assertions = [
         {
-          from = defaultPort;
-          to = defaultPort;
+          assertion = cfg.vpn.enable -> nixarr.vpn.enable;
+          message = ''
+            The nixarr.plex.vpn.enable option requires the
+            nixarr.vpn.enable option to be set, but it was not.
+          '';
+        }
+        {
+          assertion = !(cfg.vpn.enable && cfg.expose.https.enable);
+          message = ''
+            The nixarr.plex.vpn.enable option conflicts with the
+            nixarr.plex.expose.https.enable option. You cannot set both.
+          '';
+        }
+        {
+          assertion = cfg.vpn.proxy.enable -> cfg.vpn.enable;
+          message = ''
+            The nixarr.komga.vpn.proxy.enable option requires the
+            nixarr.komga.vpn.enable option to be set, but it was not.
+          '';
+        }
+        {
+          assertion =
+            cfg.expose.https.enable
+            -> (
+              (cfg.expose.https.domainName != null)
+              && (cfg.expose.https.acmeMail != null)
+            );
+          message = ''
+            The nixarr.plex.expose.https.enable option requires the
+            following options to be set, but one of them were not:
+
+            - nixarr.plex.expose.domainName
+            - nixarr.plex.expose.acmeMail
+          '';
         }
       ];
-    };
+
+      users = {
+        groups.${globals.plex.group}.gid = globals.gids.${globals.plex.group};
+        users.${globals.plex.user} = {
+          isSystemUser = true;
+          group = globals.plex.group;
+          uid = globals.uids.${globals.plex.user};
+        };
+      };
+
+      systemd.tmpfiles.rules = [
+        "d '${nixarr.mediaDir}/library'             0775 ${globals.libraryOwner.user} ${globals.libraryOwner.group} - -"
+        "d '${nixarr.mediaDir}/library/shows'       0775 ${globals.libraryOwner.user} ${globals.libraryOwner.group} - -"
+        "d '${nixarr.mediaDir}/library/movies'      0775 ${globals.libraryOwner.user} ${globals.libraryOwner.group} - -"
+        "d '${nixarr.mediaDir}/library/music'       0775 ${globals.libraryOwner.user} ${globals.libraryOwner.group} - -"
+        "d '${nixarr.mediaDir}/library/books'       0775 ${globals.libraryOwner.user} ${globals.libraryOwner.group} - -"
+        "d '${nixarr.mediaDir}/library/audiobooks'  0775 ${globals.libraryOwner.user} ${globals.libraryOwner.group} - -"
+      ];
+
+      # Always prioritise Plex IO
+      systemd.services.plex.serviceConfig.IOSchedulingPriority = 0;
+
+      services.plex = {
+        enable = cfg.enable;
+        package = cfg.package;
+        user = globals.plex.user;
+        group = globals.plex.group;
+        openFirewall = cfg.openFirewall;
+        dataDir = cfg.stateDir;
+      };
+
+      networking.firewall = mkIf cfg.expose.https.enable {
+        allowedTCPPorts = [80 443];
+      };
+
+      util-nixarr.upnp = mkIf cfg.expose.https.upnp.enable {
+        enable = true;
+        openTcpPorts = [80 443];
+      };
+
+      # Enable and specify VPN namespace to confine service in.
+      systemd.services.plex.vpnConfinement = mkIf cfg.vpn.enable {
+        enable = true;
+        vpnNamespace = "wg";
+      };
+
+      # Port mappings
+      vpnNamespaces.wg = mkIf cfg.vpn.enable {
+        portMappings = [
+          {
+            from = defaultPort;
+            to = defaultPort;
+          }
+        ];
+      };
     }
 
     (mkIf cfg.expose.https.enable (nixarr-utils.mkHttpsVhost {
