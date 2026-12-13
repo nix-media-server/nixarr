@@ -8,6 +8,7 @@ with lib; let
   cfg = config.nixarr.qbittorrent;
   globals = config.util-nixarr.globals;
   nixarr = config.nixarr;
+  nixarr-utils = import ../lib/utils.nix {inherit config lib pkgs;};
 
   downloadDir = "${nixarr.mediaDir}/qbittorrent";
 
@@ -285,192 +286,174 @@ in {
     };
   };
 
-  config = mkIf (nixarr.enable && cfg.enable) {
-    assertions = [
-      {
-        assertion = cfg.vpn.enable -> nixarr.vpn.enable;
-        message = ''
-          The nixarr.qbittorrent.vpn.enable option requires the
-          nixarr.vpn.enable option to be set, but it was not.
-        '';
-      }
-    ];
-
-    users = {
-      groups.${globals.qbittorrent.group}.gid = globals.gids.${globals.qbittorrent.group};
-      users.${globals.qbittorrent.user} = {
-        isSystemUser = true;
-        group = globals.qbittorrent.group;
-        uid = globals.uids.${globals.qbittorrent.user};
-      };
-    };
-
-    systemd.tmpfiles.rules =
-      [
-        "d '${cfg.stateDir}'                         0750 ${globals.qbittorrent.user} ${globals.qbittorrent.group} - -"
-        "d '${cfg.stateDir}/qBittorrent'             0750 ${globals.qbittorrent.user} ${globals.qbittorrent.group} - -"
-        "d '${cfg.stateDir}/qBittorrent/config'      0750 ${globals.qbittorrent.user} ${globals.qbittorrent.group} - -"
-      ]
-      ++ optional cfg.qui.enable
-      "d '${cfg.stateDir}/qui'                     0750 ${globals.qbittorrent.user} ${globals.qbittorrent.group} - -"
-      ++ [
-        # Media Dirs (0775 for group write access)
-        "d '${nixarr.mediaDir}/qbittorrent'             0775 ${globals.qbittorrent.user} ${globals.qbittorrent.group} - -"
-        "d '${nixarr.mediaDir}/qbittorrent/.incomplete' 0775 ${globals.qbittorrent.user} ${globals.qbittorrent.group} - -"
-        "d '${nixarr.mediaDir}/qbittorrent/.watch'      0775 ${globals.qbittorrent.user} ${globals.qbittorrent.group} - -"
-        "d '${nixarr.mediaDir}/qbittorrent/manual'      0775 ${globals.qbittorrent.user} ${globals.qbittorrent.group} - -"
-        "d '${nixarr.mediaDir}/qbittorrent/lidarr'      0775 ${globals.qbittorrent.user} ${globals.qbittorrent.group} - -"
-        "d '${nixarr.mediaDir}/qbittorrent/radarr'      0775 ${globals.qbittorrent.user} ${globals.qbittorrent.group} - -"
-        "d '${nixarr.mediaDir}/qbittorrent/sonarr'      0775 ${globals.qbittorrent.user} ${globals.qbittorrent.group} - -"
-        "d '${nixarr.mediaDir}/qbittorrent/shelfmark'   0775 ${globals.qbittorrent.user} ${globals.qbittorrent.group} - -"
-      ];
-
-    # Use NixOS qbittorrent service
-    services.qbittorrent = {
-      enable = true;
-      package = cfg.package;
-      user = globals.qbittorrent.user;
-      group = globals.qbittorrent.group;
-      profileDir = cfg.stateDir;
-      webuiPort = qbittorrentPort; # Internal port when qui is enabled
-      torrentingPort = cfg.peerPort;
-      openFirewall = cfg.openFirewall && !cfg.vpn.enable && !cfg.qui.enable;
-
-      serverConfig = qbittorrentConfig;
-    };
-
-    systemd.services.qbittorrent = {
-      serviceConfig = {
-        # Always prioritize all other services wrt. IO
-        IOSchedulingPriority = 7;
-      };
-    };
-
-    # Enable and specify VPN namespace to confine service in.
-    systemd.services.qbittorrent.vpnConfinement = mkIf cfg.vpn.enable {
-      enable = true;
-      vpnNamespace = "wg";
-    };
-
-    # qui WebUI proxy service
-    # Note: qBittorrent instances are configured through qui's web UI on first run
-    # Connect to: http://${if cfg.vpn.enable then "192.168.15.1" else "127.0.0.1"}:${toString qbittorrentPort}
-    systemd.services.qui = mkIf cfg.qui.enable {
-      description = "qui - Modern qBittorrent WebUI";
-      wantedBy = ["multi-user.target"];
-      after = ["qbittorrent.service"];
-      requires = ["qbittorrent.service"];
-
-      environment = {
-        QUI__PORT = toString cfg.webuiPort;
-        QUI__HOST = "0.0.0.0";
-        QUI__DATA_DIR = "${cfg.stateDir}/qui";
-        QUI__LOG_LEVEL = "INFO";
-        # Disable update checks (NixOS handles updates)
-        QUI__CHECK_FOR_UPDATES = "false";
-        # Prevent qui from trying to write to /var/empty/.config
-        HOME = "${cfg.stateDir}/qui";
-        XDG_CONFIG_HOME = "${cfg.stateDir}/qui";
-      };
-
-      serviceConfig = {
-        Type = "simple";
-        User = globals.qbittorrent.user;
-        Group = globals.qbittorrent.group;
-        ExecStart = "${cfg.qui.package}/bin/qui serve";
-        Restart = "on-failure";
-        RestartSec = "5s";
-        StateDirectory = ""; # We manage state via tmpfiles
-      };
-
-      # qui runs on host network to access other services (prowlarr, etc.)
-      # It connects to qBittorrent via the VPN namespace bridge at 192.168.15.1
-    };
-
-    # VPN port mappings
-    vpnNamespaces.wg = mkIf cfg.vpn.enable {
-      portMappings =
-        # qui runs on host and connects to qBittorrent's internal port
-        optional cfg.qui.enable {
-          from = cfg.qui.internalPort;
-          to = cfg.qui.internalPort;
-        }
-        ++ optional shouldEnableExporter {
-          from = cfg.exporter.port;
-          to = cfg.exporter.port;
-        };
-      openVPNPorts = [
+  config = mkIf (nixarr.enable && cfg.enable) (mkMerge [
+    {
+      assertions = [
         {
-          port = cfg.peerPort;
-          protocol = "both";
+          assertion = cfg.vpn.enable -> nixarr.vpn.enable;
+          message = ''
+            The nixarr.qbittorrent.vpn.enable option requires the
+            nixarr.vpn.enable option to be set, but it was not.
+          '';
         }
       ];
-    };
 
-    # Nginx proxy for VPN-confined exporter (qui runs on host, no proxy needed)
-    services.nginx = mkIf (cfg.vpn.enable && shouldEnableExporter) {
-      enable = true;
-
-      recommendedTlsSettings = true;
-      recommendedOptimisation = true;
-      recommendedGzipSettings = true;
-
-      virtualHosts = {
-        # Exporter proxy
-        "127.0.0.1:${toString cfg.exporter.port}" = {
-          listen = [
-            {
-              addr = "0.0.0.0";
-              port = cfg.exporter.port;
-            }
-          ];
-          locations."/" = {
-            recommendedProxySettings = true;
-            proxyPass = "http://192.168.15.1:${toString cfg.exporter.port}";
-          };
+      users = {
+        groups.${globals.qbittorrent.group}.gid = globals.gids.${globals.qbittorrent.group};
+        users.${globals.qbittorrent.user} = {
+          isSystemUser = true;
+          group = globals.qbittorrent.group;
+          uid = globals.uids.${globals.qbittorrent.user};
         };
       };
-    };
 
-    # qBittorrent Prometheus exporter
-    systemd.services.prometheus-qbittorrent-exporter = mkIf shouldEnableExporter {
-      description = "Prometheus qBittorrent Exporter";
-      wantedBy = ["multi-user.target"];
-      after = ["qbittorrent.service"];
-      requires = ["qbittorrent.service"];
+      systemd.tmpfiles.rules =
+        [
+          "d '${cfg.stateDir}'                         0750 ${globals.qbittorrent.user} ${globals.qbittorrent.group} - -"
+          "d '${cfg.stateDir}/qBittorrent'             0750 ${globals.qbittorrent.user} ${globals.qbittorrent.group} - -"
+          "d '${cfg.stateDir}/qBittorrent/config'      0750 ${globals.qbittorrent.user} ${globals.qbittorrent.group} - -"
+        ]
+        ++ optional cfg.qui.enable
+        "d '${cfg.stateDir}/qui'                     0750 ${globals.qbittorrent.user} ${globals.qbittorrent.group} - -"
+        ++ [
+          # Media Dirs (0775 for group write access)
+          "d '${nixarr.mediaDir}/qbittorrent'             0775 ${globals.qbittorrent.user} ${globals.qbittorrent.group} - -"
+          "d '${nixarr.mediaDir}/qbittorrent/.incomplete' 0775 ${globals.qbittorrent.user} ${globals.qbittorrent.group} - -"
+          "d '${nixarr.mediaDir}/qbittorrent/.watch'      0775 ${globals.qbittorrent.user} ${globals.qbittorrent.group} - -"
+          "d '${nixarr.mediaDir}/qbittorrent/manual'      0775 ${globals.qbittorrent.user} ${globals.qbittorrent.group} - -"
+          "d '${nixarr.mediaDir}/qbittorrent/lidarr'      0775 ${globals.qbittorrent.user} ${globals.qbittorrent.group} - -"
+          "d '${nixarr.mediaDir}/qbittorrent/radarr'      0775 ${globals.qbittorrent.user} ${globals.qbittorrent.group} - -"
+          "d '${nixarr.mediaDir}/qbittorrent/sonarr'      0775 ${globals.qbittorrent.user} ${globals.qbittorrent.group} - -"
+          "d '${nixarr.mediaDir}/qbittorrent/shelfmark'   0775 ${globals.qbittorrent.user} ${globals.qbittorrent.group} - -"
+        ];
 
-      environment = {
-        # Point to qBittorrent's actual port (internal port when qui is enabled)
-        QBITTORRENT_BASE_URL = "http://${
-          if cfg.vpn.enable
-          then "192.168.15.1"
-          else "127.0.0.1"
-        }:${toString qbittorrentPort}";
-        EXPORTER_PORT = toString cfg.exporter.port;
-        EXPORTER_LOG_LEVEL = "INFO";
-        # QBITTORRENT_USERNAME and QBITTORRENT_PASSWORD can be set via EnvironmentFile if needed
+      # Use NixOS qbittorrent service
+      services.qbittorrent = {
+        enable = true;
+        package = cfg.package;
+        user = globals.qbittorrent.user;
+        group = globals.qbittorrent.group;
+        profileDir = cfg.stateDir;
+        webuiPort = qbittorrentPort; # Internal port when qui is enabled
+        torrentingPort = cfg.peerPort;
+        openFirewall = cfg.openFirewall && !cfg.vpn.enable && !cfg.qui.enable;
+
+        serverConfig = qbittorrentConfig;
       };
 
-      serviceConfig = {
-        Type = "simple";
-        DynamicUser = true;
-        ExecStart = "${pkgs.prometheus-qbittorrent-exporter}/bin/qbit-exp";
-        Restart = "on-failure";
-        RestartSec = "5s";
+      systemd.services.qbittorrent = {
+        serviceConfig = {
+          # Always prioritize all other services wrt. IO
+          IOSchedulingPriority = 7;
+        };
       };
 
-      # VPN confinement for exporter
-      vpnConfinement = mkIf cfg.vpn.enable {
+      # Enable and specify VPN namespace to confine service in.
+      systemd.services.qbittorrent.vpnConfinement = mkIf cfg.vpn.enable {
         enable = true;
         vpnNamespace = "wg";
       };
-    };
 
-    # Open firewall for services
-    networking.firewall.allowedTCPPorts =
-      # qui runs on host, so open its port when enabled and openFirewall is set
-      optional (cfg.openFirewall && cfg.qui.enable) cfg.webuiPort
-      # Open exporter port if not VPN-confined
-      ++ optional (shouldEnableExporter && !cfg.vpn.enable) cfg.exporter.port;
-  };
+      # qui WebUI proxy service
+      # Note: qBittorrent instances are configured through qui's web UI on first run
+      # Connect to: http://${if cfg.vpn.enable then "192.168.15.1" else "127.0.0.1"}:${toString qbittorrentPort}
+      systemd.services.qui = mkIf cfg.qui.enable {
+        description = "qui - Modern qBittorrent WebUI";
+        wantedBy = ["multi-user.target"];
+        after = ["qbittorrent.service"];
+        requires = ["qbittorrent.service"];
+
+        environment = {
+          QUI__PORT = toString cfg.webuiPort;
+          QUI__HOST = "0.0.0.0";
+          QUI__DATA_DIR = "${cfg.stateDir}/qui";
+          QUI__LOG_LEVEL = "INFO";
+          # Disable update checks (NixOS handles updates)
+          QUI__CHECK_FOR_UPDATES = "false";
+          # Prevent qui from trying to write to /var/empty/.config
+          HOME = "${cfg.stateDir}/qui";
+          XDG_CONFIG_HOME = "${cfg.stateDir}/qui";
+        };
+
+        serviceConfig = {
+          Type = "simple";
+          User = globals.qbittorrent.user;
+          Group = globals.qbittorrent.group;
+          ExecStart = "${cfg.qui.package}/bin/qui serve";
+          Restart = "on-failure";
+          RestartSec = "5s";
+          StateDirectory = ""; # We manage state via tmpfiles
+        };
+
+        # qui runs on host network to access other services (prowlarr, etc.)
+        # It connects to qBittorrent via the VPN namespace bridge at 192.168.15.1
+      };
+
+      # VPN port mappings
+      vpnNamespaces.wg = mkIf cfg.vpn.enable {
+        portMappings =
+          # qui runs on host and connects to qBittorrent's internal port
+          optional cfg.qui.enable {
+            from = cfg.qui.internalPort;
+            to = cfg.qui.internalPort;
+          }
+          ++ optional shouldEnableExporter {
+            from = cfg.exporter.port;
+            to = cfg.exporter.port;
+          };
+        openVPNPorts = [
+          {
+            port = cfg.peerPort;
+            protocol = "both";
+          }
+        ];
+      };
+
+      # qBittorrent Prometheus exporter
+      systemd.services.prometheus-qbittorrent-exporter = mkIf shouldEnableExporter {
+        description = "Prometheus qBittorrent Exporter";
+        wantedBy = ["multi-user.target"];
+        after = ["qbittorrent.service"];
+        requires = ["qbittorrent.service"];
+
+        environment = {
+          # Point to qBittorrent's actual port (internal port when qui is enabled)
+          QBITTORRENT_BASE_URL = "http://${
+            if cfg.vpn.enable
+            then "192.168.15.1"
+            else "127.0.0.1"
+          }:${toString qbittorrentPort}";
+          EXPORTER_PORT = toString cfg.exporter.port;
+          EXPORTER_LOG_LEVEL = "INFO";
+          # QBITTORRENT_USERNAME and QBITTORRENT_PASSWORD can be set via EnvironmentFile if needed
+        };
+
+        serviceConfig = {
+          Type = "simple";
+          DynamicUser = true;
+          ExecStart = "${pkgs.prometheus-qbittorrent-exporter}/bin/qbit-exp";
+          Restart = "on-failure";
+          RestartSec = "5s";
+        };
+
+        # VPN confinement for exporter
+        vpnConfinement = mkIf cfg.vpn.enable {
+          enable = true;
+          vpnNamespace = "wg";
+        };
+      };
+
+      # Open firewall for services
+      networking.firewall.allowedTCPPorts =
+        # qui runs on host, so open its port when enabled and openFirewall is set
+        optional (cfg.openFirewall && cfg.qui.enable) cfg.webuiPort
+        # Open exporter port if not VPN-confined
+        ++ optional (shouldEnableExporter && !cfg.vpn.enable) cfg.exporter.port;
+    }
+
+    (mkIf (cfg.vpn.enable && shouldEnableExporter) (nixarr-utils.mkVpnProxy {
+      name = "qbittorrent-exporter";
+      port = cfg.exporter.port;
+    }))
+  ]);
 }

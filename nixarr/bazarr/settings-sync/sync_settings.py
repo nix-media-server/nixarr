@@ -5,6 +5,7 @@ import logging
 import pathlib
 import urllib.request
 import urllib.error
+import urllib.parse
 
 import pydantic
 
@@ -54,12 +55,18 @@ def make_request(
 ) -> dict[str, Any]:
     """Make a request to the Bazarr API."""
     url = f"{base_url}/api{endpoint}"
-    headers = {
-        "X-API-KEY": api_key,
-        "Content-Type": "application/json",
-    }
+    headers = {"X-API-KEY": api_key}
 
-    request_data = json.dumps(data).encode("utf-8") if data else None
+    if data is None:
+        request_data = None
+    else:
+        form = {
+            key: "true" if value is True else "false" if value is False else value
+            for key, value in data.items()
+        }
+        request_data = urllib.parse.urlencode(form).encode("utf-8")
+        headers["Content-Type"] = "application/x-www-form-urlencoded"
+
     req = urllib.request.Request(url, data=request_data, headers=headers, method=method)
 
     try:

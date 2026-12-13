@@ -18,6 +18,7 @@
   inherit
     (nixarr-utils)
     arrServiceNames
+    serviceProxyHost
     waitForArrService
     ;
 
@@ -59,7 +60,7 @@
 
   mkBazarrLocalUrl = let
     port = cfg.bazarr.port;
-  in "http://127.0.0.1:${toString port}";
+  in "http://${serviceProxyHost "bazarr"}:${toString port}";
 
   waitForBazarr = pkgs.writeShellScript "wait-for-bazarr-init" ''
     # First wait for Bazarr to respond on HTTP

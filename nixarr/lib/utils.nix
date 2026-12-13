@@ -22,6 +22,127 @@
     writeShellApplication
     ;
 
+  # The nginx proxy for VPN-confined services listens on nixarr.vpn.proxyListenAddr, which is a bind address.
+  # Map wildcards to the loopback of the same address family and bracket bare IPv6 literals.
+  proxyClientHost = let
+    addr = config.nixarr.vpn.proxyListenAddr;
+  in
+    if addr == "0.0.0.0" || addr == "*" || addr == ""
+    then "127.0.0.1"
+    else if addr == "::" || addr == "[::]"
+    then "[::1]"
+    else if lib.hasPrefix "[" addr && lib.hasSuffix "]" addr
+    then addr
+    else if lib.hasInfix ":" addr
+    then "[${addr}]"
+    else addr;
+
+  # Address a root-namespace client uses to reach a service.
+  # Without the proxy, the namespace veth is still reachable from the host.
+  serviceProxyHost = service:
+    if config.nixarr.${service}.vpn.enable or false
+    then
+      if config.nixarr.${service}.vpn.proxy.enable or false
+      then proxyClientHost
+      else config.vpnNamespaces.wg.namespaceAddress
+    else "127.0.0.1";
+
+  # URL for callers in the root namespace to reach a proxied *arr.
+  mkArrProxyUrl = service: let
+    port = config.nixarr.${service}.port;
+    urlBase = config.services.${service}.settings.server.urlBase or "";
+  in "http://${serviceProxyHost service}:${toString port}${urlBase}";
+
+  # Public HTTPS vhost for a service running on the host outside of the VPN namespace.
+  mkHttpsVhost = {
+    port,
+    domainName,
+    acmeMail,
+  }: {
+    services.nginx = {
+      enable = true;
+      recommendedTlsSettings = true;
+      recommendedOptimisation = true;
+      recommendedGzipSettings = true;
+      virtualHosts."${builtins.replaceStrings ["\n"] [""] domainName}" = {
+        enableACME = true;
+        forceSSL = true;
+        locations."/" = {
+          recommendedProxySettings = true;
+          proxyWebsockets = true;
+          proxyPass = "http://127.0.0.1:${toString port}";
+        };
+      };
+    };
+    security.acme = {
+      acceptTerms = true;
+      defaults.email = acmeMail;
+    };
+  };
+
+  # systemd `ListenStream` value for the VPN proxy bind address.
+  vpnProxyListenStream = port: let
+    addr = config.nixarr.vpn.proxyListenAddr;
+    portStr = toString port;
+  in
+    if addr == "" || addr == "*"
+    then portStr
+    else if addr == "0.0.0.0"
+    then "0.0.0.0:${portStr}"
+    else if addr == "::" || addr == "[::]"
+    then "[::]:${portStr}"
+    else if lib.hasPrefix "[" addr && lib.hasSuffix "]" addr
+    then "${addr}:${portStr}"
+    else if lib.hasInfix ":" addr
+    then "[${addr}]:${portStr}"
+    else "${addr}:${portStr}";
+
+  # Expose a VPN-confined service's UI on the configured proxy address.
+  mkVpnProxy = {
+    name,
+    port,
+  }: let
+    portStr = toString port;
+  in {
+    systemd = lib.mkIf (config.nixarr.vpn.proxyImpl == "socket-proxyd") {
+      sockets."${name}-vpn" = {
+        wantedBy = ["sockets.target"];
+        listenStreams = [(vpnProxyListenStream port)];
+        socketConfig.FreeBind = true;
+      };
+      services."${name}-vpn" = {
+        description = "TCP relay for ${name} VPN UI";
+        requires = ["${name}-vpn.socket"];
+        after = ["network-online.target"];
+        serviceConfig = {
+          ExecStart = "${config.systemd.package}/lib/systemd/systemd-socket-proxyd 192.168.15.1:${portStr}";
+          Restart = "on-failure";
+          RestartSec = "5s";
+        };
+      };
+    };
+    services.nginx = lib.mkIf (config.nixarr.vpn.proxyImpl == "nginx") {
+      enable = true;
+      recommendedTlsSettings = true;
+      recommendedOptimisation = true;
+      recommendedGzipSettings = true;
+      virtualHosts."127.0.0.1:${portStr}" = {
+        listen = [
+          {
+            addr = config.nixarr.vpn.proxyListenAddr;
+            port = port;
+          }
+        ];
+        locations."/" = {
+          recommendedProxySettings = true;
+          proxyWebsockets = true;
+          proxyPass = "http://192.168.15.1:${portStr}";
+        };
+      };
+    };
+  };
+
+  # URL embedded into VPN-confined apps to reach a sibling in the same namespace.
   mkArrLocalUrl = service: let
     port = config.nixarr.${service}.port;
     urlBase = config.services.${service}.settings.server.urlBase or "";
@@ -82,7 +203,7 @@
   waitForArrService = args:
     waitForService (args
       // {
-        url = args.url or mkArrLocalUrl args.service;
+        url = args.url or mkArrProxyUrl args.service;
       });
 
   arrDownloadClientConfigModule = service: let
@@ -151,8 +272,14 @@ in {
     arrFieldsType
     arrServiceNames
     mkArrLocalUrl
+    mkArrProxyUrl
+    mkHttpsVhost
+    proxyClientHost
+    mkVpnProxy
     secretFileType
+    serviceProxyHost
     toKebabSentenceCase
+    vpnProxyListenStream
     waitForService
     waitForArrService
     ;

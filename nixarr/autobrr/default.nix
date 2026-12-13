@@ -8,6 +8,7 @@ with lib; let
   cfg = config.nixarr.autobrr;
   globals = config.util-nixarr.globals;
   nixarr = config.nixarr;
+  nixarr-utils = import ../lib/utils.nix {inherit config lib pkgs;};
 
   # Define config format
   configFormat = pkgs.formats.toml {};
@@ -41,6 +42,10 @@ with lib; let
   # Generate the template from the evaluated settings
   configTemplate = configFormat.generate "autobrr.toml" finalSettings;
 in {
+  imports = [
+    (lib.mkRenamedOptionModule ["nixarr" "autobrr" "vpn" "configureNginx"] ["nixarr" "autobrr" "vpn" "proxy" "enable"])
+  ];
+
   options.nixarr.autobrr = {
     enable = mkOption {
       type = types.bool;
@@ -73,16 +78,17 @@ in {
       '';
     };
 
-    vpn.configureNginx = mkOption {
+    vpn.proxy.enable = mkOption {
       type = types.bool;
       default = cfg.vpn.enable;
       example = false;
       description = ''
-        **Required options:** [`nixarr.autobrr.vpn.enable`)(#nixarr.autobrr.vpn.enable)
+        Expose this service on `nixarr.vpn.proxyListenAddr`, using the backend
+        selected by `nixarr.vpn.proxyImpl`.
 
-        Configure nginx as a reverse proxy for the Autobrr web ui.
+        This does not affect LAN access, which the namespace port mappings
+        publish independently of the proxy.
       '';
-      defaultText = literalExpression "nixarr.autobrr.vpn.enable";
     };
 
     settings = lib.mkOption {
@@ -134,154 +140,127 @@ in {
     };
   };
 
-  config = mkIf cfg.enable {
-    assertions = [
-      {
-        assertion = cfg.vpn.enable -> nixarr.vpn.enable;
-        message = ''
-          The nixarr.autobrr.vpn.enable option requires the
-          nixarr.vpn.enable option to be set, but it was not.
-        '';
-      }
-      {
-        assertion = cfg.vpn.configureNginx -> cfg.vpn.enable;
-        message = ''
-          The nixarr.autobrr.vpn.configureNginx option requires the
-          nixarr.autobrr.vpn.enable option to be set, but it was not.
-        '';
-      }
-      {
-        assertion = cfg.enable -> nixarr.enable;
-        message = ''
-          The nixarr.autobrr.enable option requires the nixarr.enable
-          option to be set, but it was not.
-        '';
-      }
-    ];
-
-    users = {
-      groups.${globals.autobrr.group}.gid = globals.gids.${globals.autobrr.group};
-      users.${globals.autobrr.user} = {
-        isSystemUser = true;
-        group = globals.autobrr.group;
-        uid = globals.uids.${globals.autobrr.user};
-      };
-    };
-
-    # Create state directory with proper permissions
-    systemd.tmpfiles.rules = [
-      "d '${cfg.stateDir}' 0700 ${globals.autobrr.user} root - -"
-    ];
-
-    # Configure the autobrr service
-    services.autobrr = {
-      enable = true;
-      package = cfg.package;
-      # We need to provide a secretFile even though we're handling it ourselves
-      # The actual secret file is generated in the systemd service at ${cfg.stateDir}/session-secret
-      secretFile = "/dev/null"; # This is a placeholder that won't be used
-      settings = finalSettings;
-    };
-
-    # Override the autobrr service to use our state directory and session secret handling
-    systemd.services.autobrr = {
-      description = "Autobrr";
-      after = ["syslog.target" "network-online.target"];
-      wants = ["network-online.target"];
-      wantedBy = ["multi-user.target"];
-      path = [pkgs.openssl pkgs.dasel];
-
-      serviceConfig = {
-        Type = "simple";
-        User = globals.autobrr.user;
-        Group = globals.autobrr.group;
-        UMask = 066;
-        DynamicUser = lib.mkForce false;
-        # disable SecretFilec
-        LoadCredential = lib.mkForce null;
-        # disable state directory
-        StateDirectory = lib.mkForce null;
-        ExecStartPre = lib.mkForce (pkgs.writeShellScript "autobrr-config-prep" ''
-          # Generate session secret if it doesn't exist
-          SESSION_SECRET_FILE="${cfg.stateDir}/session-secret"
-          if [ ! -f "$SESSION_SECRET_FILE" ]; then
-            openssl rand -base64 32 > "$SESSION_SECRET_FILE"
-            chmod 600 "$SESSION_SECRET_FILE"
-          fi
-
-          # Create config with session secret
-          SESSION_SECRET=$(cat "$SESSION_SECRET_FILE")
-          ${pkgs.dasel}/bin/dasel query -i toml "{ $this..., sessionSecret: '$SESSION_SECRET' }" < '${configTemplate}' > "${cfg.stateDir}/config.toml"
-          chmod 600 "${cfg.stateDir}/config.toml"
-        '');
-        ExecStart = lib.mkForce "${lib.getExe cfg.package} --config ${cfg.stateDir}";
-        Restart = "on-failure";
-      };
-
-      # Enable and specify VPN namespace to confine service in
-      vpnConfinement = mkIf cfg.vpn.enable {
-        enable = true;
-        vpnNamespace = "wg";
-      };
-    };
-
-    # Port mappings for VPN
-    vpnNamespaces.wg = mkIf cfg.vpn.enable {
-      portMappings = [
+  config = mkIf cfg.enable (mkMerge [
+    {
+      assertions = [
         {
-          from = cfg.settings.port;
-          to = cfg.settings.port;
+          assertion = cfg.vpn.enable -> nixarr.vpn.enable;
+          message = ''
+            The nixarr.autobrr.vpn.enable option requires the
+            nixarr.vpn.enable option to be set, but it was not.
+          '';
         }
-        # Add mapping for metrics port if enabled
-        (mkIf metricsEnabled {
-          from = cfg.exporter.port;
-          to = cfg.exporter.port;
-        })
+        {
+          assertion = cfg.vpn.proxy.enable -> cfg.vpn.enable;
+          message = ''
+            The nixarr.autobrr.vpn.proxy.enable option requires the
+            nixarr.autobrr.vpn.enable option to be set, but it was not.
+          '';
+        }
+        {
+          assertion = cfg.enable -> nixarr.enable;
+          message = ''
+            The nixarr.autobrr.enable option requires the nixarr.enable
+            option to be set, but it was not.
+          '';
+        }
       ];
-    };
 
-    # Nginx proxy for VPN-confined service
-    services.nginx = mkIf cfg.vpn.configureNginx {
-      enable = true;
-      recommendedTlsSettings = true;
-      recommendedOptimisation = true;
-      recommendedGzipSettings = true;
-
-      virtualHosts = {
-        # Main service proxy
-        "127.0.0.1:${builtins.toString cfg.settings.port}" = {
-          listen = [
-            {
-              addr = nixarr.vpn.proxyListenAddr;
-              port = cfg.settings.port;
-            }
-          ];
-          locations."/" = {
-            recommendedProxySettings = true;
-            proxyWebsockets = true;
-            proxyPass = "http://192.168.15.1:${builtins.toString cfg.settings.port}";
-          };
-        };
-
-        # Metrics endpoint proxy (only if metrics are enabled)
-        "127.0.0.1:${builtins.toString cfg.exporter.port}" = mkIf metricsEnabled {
-          listen = [
-            {
-              addr = nixarr.vpn.proxyListenAddr;
-              port = cfg.exporter.port;
-            }
-          ];
-          locations."/" = {
-            recommendedProxySettings = true;
-            proxyPass = "http://192.168.15.1:${builtins.toString cfg.exporter.port}";
-          };
+      users = {
+        groups.${globals.autobrr.group}.gid = globals.gids.${globals.autobrr.group};
+        users.${globals.autobrr.user} = {
+          isSystemUser = true;
+          group = globals.autobrr.group;
+          uid = globals.uids.${globals.autobrr.user};
         };
       };
-    };
 
-    # Open firewall ports if needed
-    networking.firewall = mkIf cfg.openFirewall {
-      allowedTCPPorts = [cfg.settings.port cfg.exporter.port];
-    };
-  };
+      # Create state directory with proper permissions
+      systemd.tmpfiles.rules = [
+        "d '${cfg.stateDir}' 0700 ${globals.autobrr.user} root - -"
+      ];
+
+      # Configure the autobrr service
+      services.autobrr = {
+        enable = true;
+        package = cfg.package;
+        # We need to provide a secretFile even though we're handling it ourselves
+        # The actual secret file is generated in the systemd service at ${cfg.stateDir}/session-secret
+        secretFile = "/dev/null"; # This is a placeholder that won't be used
+        settings = finalSettings;
+      };
+
+      # Override the autobrr service to use our state directory and session secret handling
+      systemd.services.autobrr = {
+        description = "Autobrr";
+        after = ["syslog.target" "network-online.target"];
+        wants = ["network-online.target"];
+        wantedBy = ["multi-user.target"];
+        path = [pkgs.openssl pkgs.dasel];
+
+        serviceConfig = {
+          Type = "simple";
+          User = globals.autobrr.user;
+          Group = globals.autobrr.group;
+          UMask = 066;
+          DynamicUser = lib.mkForce false;
+          # disable SecretFilec
+          LoadCredential = lib.mkForce null;
+          # disable state directory
+          StateDirectory = lib.mkForce null;
+          ExecStartPre = lib.mkForce (pkgs.writeShellScript "autobrr-config-prep" ''
+            # Generate session secret if it doesn't exist
+            SESSION_SECRET_FILE="${cfg.stateDir}/session-secret"
+            if [ ! -f "$SESSION_SECRET_FILE" ]; then
+              openssl rand -base64 32 > "$SESSION_SECRET_FILE"
+              chmod 600 "$SESSION_SECRET_FILE"
+            fi
+
+            # Create config with session secret
+            SESSION_SECRET=$(cat "$SESSION_SECRET_FILE")
+            ${pkgs.dasel}/bin/dasel query -i toml "{ $this..., sessionSecret: '$SESSION_SECRET' }" < '${configTemplate}' > "${cfg.stateDir}/config.toml"
+            chmod 600 "${cfg.stateDir}/config.toml"
+          '');
+          ExecStart = lib.mkForce "${lib.getExe cfg.package} --config ${cfg.stateDir}";
+          Restart = "on-failure";
+        };
+
+        # Enable and specify VPN namespace to confine service in
+        vpnConfinement = mkIf cfg.vpn.enable {
+          enable = true;
+          vpnNamespace = "wg";
+        };
+      };
+
+      # Port mappings for VPN
+      vpnNamespaces.wg = mkIf cfg.vpn.enable {
+        portMappings = [
+          {
+            from = cfg.settings.port;
+            to = cfg.settings.port;
+          }
+          # Add mapping for metrics port if enabled
+          (mkIf metricsEnabled {
+            from = cfg.exporter.port;
+            to = cfg.exporter.port;
+          })
+        ];
+      };
+
+      # Open firewall ports if needed
+      networking.firewall = mkIf cfg.openFirewall {
+        allowedTCPPorts = [cfg.settings.port cfg.exporter.port];
+      };
+    }
+
+    (mkIf cfg.vpn.proxy.enable (nixarr-utils.mkVpnProxy {
+      name = "autobrr";
+      port = cfg.settings.port;
+    }))
+
+    (mkIf (cfg.vpn.proxy.enable && metricsEnabled) (nixarr-utils.mkVpnProxy {
+      name = "autobrr-exporter";
+      port = cfg.exporter.port;
+    }))
+  ]);
 }

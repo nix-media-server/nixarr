@@ -23,6 +23,8 @@
   globals = config.util-nixarr.globals;
   cfg = nixarr.bazarr.settings-sync;
 
+  nixarr-utils = import ../../lib/utils.nix {inherit config lib pkgs;};
+
   sync-settings = writePython3Bin "nixarr-sync-bazarr-settings" {
     libraries = [nixarr.nixarr-py.package];
     flakeIgnore = [
@@ -39,7 +41,7 @@
     options = {
       ip = mkOption {
         type = types.str;
-        default = "127.0.0.1";
+        default = nixarr-utils.serviceProxyHost "sonarr";
         description = "IP address or hostname of the Sonarr server.";
       };
       port = mkOption {
@@ -83,7 +85,7 @@
     options = {
       ip = mkOption {
         type = types.str;
-        default = "127.0.0.1";
+        default = nixarr-utils.serviceProxyHost "radarr";
         description = "IP address or hostname of the Radarr server.";
       };
       port = mkOption {
@@ -187,7 +189,7 @@ in {
         RemainAfterExit = true;
         ExecStart = let
           config-file = writeJSON "bazarr-sync-config.json" ({
-              bazarr_base_url = "http://127.0.0.1:${toString nixarr.bazarr.port}";
+              bazarr_base_url = "http://${nixarr-utils.serviceProxyHost "bazarr"}:${toString nixarr.bazarr.port}";
               bazarr_api_key_file = "${nixarr.stateDir}/secrets/bazarr.api-key";
             }
             // lib.optionalAttrs cfg.sonarr.enable {sonarr = cfg.sonarr.config;}

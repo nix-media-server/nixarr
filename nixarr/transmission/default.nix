@@ -8,6 +8,7 @@ with lib; let
   cfg = config.nixarr.transmission;
   globals = config.util-nixarr.globals;
   nixarr = config.nixarr;
+  nixarr-utils = import ../lib/utils.nix {inherit config lib pkgs;};
 
   cfg-cross-seed = config.nixarr.transmission.privateTrackers.cross-seed;
   downloadDir = "${nixarr.mediaDir}/torrents";
@@ -118,10 +119,10 @@ in {
     extraAllowedIps = mkOption {
       type = with types; listOf str;
       default = [];
-      example = ["10.19.5.10"];
+      example = ["10.19.5.10" "fd10:10:10:1:*"];
       description = ''
         Extra IP addresses allowed to access the Transmission RPC. By default
-        `192.168.*` and `127.0.0.1` (localhost) are allowed, but if your
+        `192.168.*`, `127.0.0.1`, `[::1]`, and `10.*` are allowed, but if your
         local network has a weird ip for some reason, you can add it here.
       '';
     };
@@ -137,14 +138,14 @@ in {
       '';
     };
 
-    vpn.configureNginx = mkOption {
+    vpn.proxy.enable = mkOption {
       type = types.bool;
       default = cfg.vpn.enable;
       example = false;
       description = ''
         **Required options:** [`nixarr.transmission.vpn.enable`)(#nixarr.transmission.vpn.enable)
 
-        Configure nginx as a reverse proxy for the transmission web ui.
+        Expose this service on `nixarr.vpn.proxyListenAddr`, using the backend selected by `nixarr.vpn.proxyImpl`.
       '';
       defaultText = literalExpression "nixarr.transmission.vpn.enable";
     };
@@ -290,219 +291,208 @@ in {
 
   imports = [
     ./cross-seed
+    (lib.mkRenamedOptionModule ["nixarr" "transmission" "vpn" "configureNginx"] ["nixarr" "transmission" "vpn" "proxy" "enable"])
   ];
 
-  config = mkIf (nixarr.enable && cfg.enable) {
-    assertions = [
-      {
-        assertion = cfg.vpn.enable -> nixarr.vpn.enable;
-        message = ''
-          The nixarr.transmission.vpn.enable option requires the
-          nixarr.vpn.enable option to be set, but it was not.
-        '';
-      }
-      {
-        assertion = cfg-cross-seed.enable -> nixarr.prowlarr.enable;
-        message = ''
-          The nixarr.privateTrackers.cross-seed.enable option requires the
-          nixarr.prowlarr.enable option to be set, but it was not.
-        '';
-      }
-      {
-        assertion = cfg.vpn.configureNginx -> cfg.vpn.enable;
-        message = ''
-          The nixarr.transmission.vpn.configureNginx option requires the
-          nixarr.transmission.vpn.enable option to be set, but it was not.
-        '';
-      }
-    ];
-
-    users = {
-      groups.${globals.transmission.group}.gid = globals.gids.${globals.transmission.group};
-      users.${globals.transmission.user} = {
-        isSystemUser = true;
-        group = globals.transmission.group;
-        uid = globals.uids.${globals.transmission.user};
-      };
-    };
-
-    systemd.tmpfiles.rules = [
-      "d '${cfg.stateDir}'                             0750 ${globals.transmission.user} ${globals.transmission.group} - -"
-      # This is fixes a bug in nixpks (https://github.com/NixOS/nixpkgs/issues/291883)
-      "d '${cfg.stateDir}/.config'                     0750 ${globals.transmission.user} ${globals.transmission.group} - -"
-      "d '${cfg.stateDir}/.config/transmission-daemon' 0750 ${globals.transmission.user} ${globals.transmission.group} - -"
-
-      # Media Dirs
-      "d '${nixarr.mediaDir}/torrents'             0755 ${globals.transmission.user} ${globals.transmission.group} - -"
-      "d '${nixarr.mediaDir}/torrents/.incomplete' 0755 ${globals.transmission.user} ${globals.transmission.group} - -"
-      "d '${nixarr.mediaDir}/torrents/.watch'      0755 ${globals.transmission.user} ${globals.transmission.group} - -"
-      "d '${nixarr.mediaDir}/torrents/manual'      0755 ${globals.transmission.user} ${globals.transmission.group} - -"
-      "d '${nixarr.mediaDir}/torrents/lidarr'      0775 ${globals.transmission.user} ${globals.transmission.group} - -"
-      "d '${nixarr.mediaDir}/torrents/radarr'      0775 ${globals.transmission.user} ${globals.transmission.group} - -"
-      "d '${nixarr.mediaDir}/torrents/sonarr'      0775 ${globals.transmission.user} ${globals.transmission.group} - -"
-      "d '${nixarr.mediaDir}/torrents/shelfmark'   0755 ${globals.transmission.user} ${globals.transmission.group} - -"
-    ];
-
-    util-nixarr.services.cross-seed = mkIf cfg-cross-seed.enable {
-      enable = true;
-      dataDir = cfg-cross-seed.stateDir;
-      user = globals.cross-seed.user;
-      group = globals.cross-seed.group;
-      settings =
+  config = mkIf (nixarr.enable && cfg.enable) (mkMerge [
+    {
+      assertions = [
         {
-          torrentDir = "${cfg.stateDir}/.config/transmission-daemon/torrents";
-          outputDir = "${nixarr.mediaDir}/torrents/.cross-seed";
-          transmissionRpcUrl = "http://localhost:${builtins.toString cfg.uiPort}/transmission/rpc";
-          rssCadence = "20 minutes";
-
-          action = "inject";
-
-          # Enable infrequent periodic searches
-          searchCadence = "1 week";
-          excludeRecentSearch = "1 year";
-          excludeOlder = "1 year";
+          assertion = cfg.vpn.enable -> nixarr.vpn.enable;
+          message = ''
+            The nixarr.transmission.vpn.enable option requires the
+            nixarr.vpn.enable option to be set, but it was not.
+          '';
         }
-        // cfg-cross-seed.extraSettings;
-    };
-    # Run as root in case that the cfg.credentialsFile is not readable by cross-seed
-    systemd.services.cross-seed.serviceConfig = mkIf cfg-cross-seed.enable {
-      ExecStartPre = mkBefore [
-        (
-          "+" + "${mkCrossSeedCredentials}/bin/mk-cross-seed-credentials"
-        )
-      ];
-    };
-
-    systemd.services.transmission.serviceConfig = {
-      # Always prioritize all other services wrt. IO
-      IOSchedulingPriority = 7;
-      ExecStartPre = mkIf cfg-cross-seed.enable (
-        mkBefore [
-          ("+" + "${importProwlarrApi}/bin/import-prowlarr-api")
-        ]
-      );
-    };
-
-    services.transmission = {
-      enable = true;
-      user = globals.transmission.user;
-      group = globals.transmission.group;
-      home = cfg.stateDir;
-      webHome =
-        if cfg.flood.enable
-        then pkgs.flood-for-transmission
-        else null;
-      package = cfg.package;
-      openRPCPort = cfg.openFirewall;
-      openPeerPorts = cfg.peerPort != null;
-      credentialsFile = cfg.credentialsFile;
-      settings =
         {
-          download-dir = downloadDir;
-          incomplete-dir-enabled = true;
-          incomplete-dir = "${downloadDir}/.incomplete";
-          watch-dir-enabled = true;
-          watch-dir = "${downloadDir}/.watch";
-
-          umask = "002";
-
-          rpc-bind-address =
-            if cfg.vpn.enable
-            then "192.168.15.1"
-            else "0.0.0.0";
-          rpc-port = cfg.uiPort;
-          rpc-whitelist-enabled = true;
-          rpc-whitelist = strings.concatStringsSep "," ([
-              "127.0.0.1,192.168.*,10.*" # Defaults
-            ]
-            ++ cfg.extraAllowedIps);
-          rpc-authentication-required = false;
-
-          blocklist-enabled = true;
-          blocklist-url = "https://github.com/Naunter/BT_BlockLists/raw/master/bt_blocklists.gz";
-
-          # 51413 is the default port, but if it's not explicitly set, we block the port
-          peer-port =
-            if cfg.peerPort != null
-            then cfg.peerPort
-            else 51413;
-          dht-enabled = !cfg.privateTrackers.disableDhtPex;
-          pex-enabled = !cfg.privateTrackers.disableDhtPex;
-          utp-enabled = false;
-          encryption = 1;
-          port-forwarding-enabled = false;
-
-          anti-brute-force-enabled = true;
-          anti-brute-force-threshold = 10;
-
-          script-torrent-done-enabled = cfg-cross-seed.enable;
-          script-torrent-done-filename =
-            if cfg-cross-seed.enable
-            then "${transmissionCrossSeedScript}/bin/transmission-cross-seed-script"
-            else null;
-
-          message-level =
-            if cfg.messageLevel == "none"
-            then 0
-            else if cfg.messageLevel == "critical"
-            then 1
-            else if cfg.messageLevel == "error"
-            then 2
-            else if cfg.messageLevel == "warn"
-            then 3
-            else if cfg.messageLevel == "info"
-            then 4
-            else if cfg.messageLevel == "debug"
-            then 5
-            else if cfg.messageLevel == "trace"
-            then 6
-            else null;
+          assertion = cfg-cross-seed.enable -> nixarr.prowlarr.enable;
+          message = ''
+            The nixarr.privateTrackers.cross-seed.enable option requires the
+            nixarr.prowlarr.enable option to be set, but it was not.
+          '';
         }
-        // cfg.extraSettings;
-    };
-
-    # Enable and specify VPN namespace to confine service in.
-    systemd.services.transmission.vpnConfinement = mkIf cfg.vpn.enable {
-      enable = true;
-      vpnNamespace = "wg";
-    };
-
-    # Port mappings
-    vpnNamespaces.wg = mkIf cfg.vpn.enable {
-      portMappings = [
         {
-          from = cfg.uiPort;
-          to = cfg.uiPort;
+          assertion = cfg.vpn.proxy.enable -> cfg.vpn.enable;
+          message = ''
+            The nixarr.transmission.vpn.proxy.enable option requires the
+            nixarr.transmission.vpn.enable option to be set, but it was not.
+          '';
         }
       ];
-      openVPNPorts = [
-        {
-          port = cfg.peerPort;
-          protocol = "both";
-        }
-      ];
-    };
 
-    services.nginx = mkIf cfg.vpn.configureNginx {
-      enable = true;
-
-      recommendedTlsSettings = true;
-      recommendedOptimisation = true;
-      recommendedGzipSettings = true;
-
-      virtualHosts."127.0.0.1:${builtins.toString cfg.uiPort}" = {
-        listen = [
-          {
-            addr = nixarr.vpn.proxyListenAddr;
-            port = cfg.uiPort;
-          }
-        ];
-        locations."/" = {
-          recommendedProxySettings = true;
-          proxyWebsockets = true;
-          proxyPass = "http://192.168.15.1:${builtins.toString cfg.uiPort}";
+      users = {
+        groups.${globals.transmission.group}.gid = globals.gids.${globals.transmission.group};
+        users.${globals.transmission.user} = {
+          isSystemUser = true;
+          group = globals.transmission.group;
+          uid = globals.uids.${globals.transmission.user};
         };
       };
-    };
-  };
+
+      systemd.tmpfiles.rules = [
+        "d '${cfg.stateDir}'                             0750 ${globals.transmission.user} ${globals.transmission.group} - -"
+        # This is fixes a bug in nixpks (https://github.com/NixOS/nixpkgs/issues/291883)
+        "d '${cfg.stateDir}/.config'                     0750 ${globals.transmission.user} ${globals.transmission.group} - -"
+        "d '${cfg.stateDir}/.config/transmission-daemon' 0750 ${globals.transmission.user} ${globals.transmission.group} - -"
+
+        # Media Dirs
+        "d '${nixarr.mediaDir}/torrents'             0755 ${globals.transmission.user} ${globals.transmission.group} - -"
+        "d '${nixarr.mediaDir}/torrents/.incomplete' 0755 ${globals.transmission.user} ${globals.transmission.group} - -"
+        "d '${nixarr.mediaDir}/torrents/.watch'      0755 ${globals.transmission.user} ${globals.transmission.group} - -"
+        "d '${nixarr.mediaDir}/torrents/manual'      0755 ${globals.transmission.user} ${globals.transmission.group} - -"
+        "d '${nixarr.mediaDir}/torrents/lidarr'      0775 ${globals.transmission.user} ${globals.transmission.group} - -"
+        "d '${nixarr.mediaDir}/torrents/radarr'      0775 ${globals.transmission.user} ${globals.transmission.group} - -"
+        "d '${nixarr.mediaDir}/torrents/sonarr'      0775 ${globals.transmission.user} ${globals.transmission.group} - -"
+        "d '${nixarr.mediaDir}/torrents/shelfmark'   0755 ${globals.transmission.user} ${globals.transmission.group} - -"
+      ];
+
+      util-nixarr.services.cross-seed = mkIf cfg-cross-seed.enable {
+        enable = true;
+        dataDir = cfg-cross-seed.stateDir;
+        user = globals.cross-seed.user;
+        group = globals.cross-seed.group;
+        settings =
+          {
+            torrentDir = "${cfg.stateDir}/.config/transmission-daemon/torrents";
+            outputDir = "${nixarr.mediaDir}/torrents/.cross-seed";
+            transmissionRpcUrl = "http://localhost:${builtins.toString cfg.uiPort}/transmission/rpc";
+            rssCadence = "20 minutes";
+
+            action = "inject";
+
+            # Enable infrequent periodic searches
+            searchCadence = "1 week";
+            excludeRecentSearch = "1 year";
+            excludeOlder = "1 year";
+          }
+          // cfg-cross-seed.extraSettings;
+      };
+      # Run as root in case that the cfg.credentialsFile is not readable by cross-seed
+      systemd.services.cross-seed.serviceConfig = mkIf cfg-cross-seed.enable {
+        ExecStartPre = mkBefore [
+          (
+            "+" + "${mkCrossSeedCredentials}/bin/mk-cross-seed-credentials"
+          )
+        ];
+      };
+
+      systemd.services.transmission.serviceConfig = {
+        # Always prioritize all other services wrt. IO
+        IOSchedulingPriority = 7;
+        ExecStartPre = mkIf cfg-cross-seed.enable (
+          mkBefore [
+            ("+" + "${importProwlarrApi}/bin/import-prowlarr-api")
+          ]
+        );
+      };
+
+      services.transmission = {
+        enable = true;
+        user = globals.transmission.user;
+        group = globals.transmission.group;
+        home = cfg.stateDir;
+        webHome =
+          if cfg.flood.enable
+          then pkgs.flood-for-transmission
+          else null;
+        package = cfg.package;
+        openRPCPort = cfg.openFirewall;
+        openPeerPorts = cfg.peerPort != null;
+        credentialsFile = cfg.credentialsFile;
+        settings =
+          {
+            download-dir = downloadDir;
+            incomplete-dir-enabled = true;
+            incomplete-dir = "${downloadDir}/.incomplete";
+            watch-dir-enabled = true;
+            watch-dir = "${downloadDir}/.watch";
+
+            umask = "002";
+
+            rpc-bind-address =
+              if cfg.vpn.enable
+              then "::"
+              else "0.0.0.0";
+            rpc-port = cfg.uiPort;
+            rpc-whitelist-enabled = true;
+            rpc-whitelist = strings.concatStringsSep "," ([
+                "127.0.0.1"
+                "::1"
+                "192.168.*"
+                "10.*" # Defaults
+              ]
+              ++ cfg.extraAllowedIps);
+            rpc-authentication-required = false;
+
+            blocklist-enabled = true;
+            blocklist-url = "https://github.com/Naunter/BT_BlockLists/raw/master/bt_blocklists.gz";
+
+            # 51413 is the default port, but if it's not explicitly set, we block the port
+            peer-port =
+              if cfg.peerPort != null
+              then cfg.peerPort
+              else 51413;
+            dht-enabled = !cfg.privateTrackers.disableDhtPex;
+            pex-enabled = !cfg.privateTrackers.disableDhtPex;
+            utp-enabled = false;
+            encryption = 1;
+            port-forwarding-enabled = false;
+
+            anti-brute-force-enabled = true;
+            anti-brute-force-threshold = 10;
+
+            script-torrent-done-enabled = cfg-cross-seed.enable;
+            script-torrent-done-filename =
+              if cfg-cross-seed.enable
+              then "${transmissionCrossSeedScript}/bin/transmission-cross-seed-script"
+              else null;
+
+            message-level =
+              if cfg.messageLevel == "none"
+              then 0
+              else if cfg.messageLevel == "critical"
+              then 1
+              else if cfg.messageLevel == "error"
+              then 2
+              else if cfg.messageLevel == "warn"
+              then 3
+              else if cfg.messageLevel == "info"
+              then 4
+              else if cfg.messageLevel == "debug"
+              then 5
+              else if cfg.messageLevel == "trace"
+              then 6
+              else null;
+          }
+          // cfg.extraSettings;
+      };
+
+      # Enable and specify VPN namespace to confine service in.
+      systemd.services.transmission.vpnConfinement = mkIf cfg.vpn.enable {
+        enable = true;
+        vpnNamespace = "wg";
+      };
+
+      # Port mappings
+      vpnNamespaces.wg = mkIf cfg.vpn.enable {
+        portMappings = [
+          {
+            from = cfg.uiPort;
+            to = cfg.uiPort;
+          }
+        ];
+        openVPNPorts = [
+          {
+            port = cfg.peerPort;
+            protocol = "both";
+          }
+        ];
+      };
+    }
+
+    (mkIf cfg.vpn.proxy.enable (nixarr-utils.mkVpnProxy {
+      name = "transmission";
+      port = cfg.uiPort;
+    }))
+  ]);
 }

@@ -9,8 +9,12 @@ with lib; let
   globals = config.util-nixarr.globals;
   port = 7878;
   nixarr = config.nixarr;
+  nixarr-utils = import ../lib/utils.nix {inherit config lib pkgs;};
 in {
-  imports = [./settings-sync];
+  imports = [
+    ./settings-sync
+    (lib.mkRenamedOptionModule ["nixarr" "radarr" "vpn" "configureNginx"] ["nixarr" "radarr" "vpn" "proxy" "enable"])
+  ];
 
   options.nixarr.radarr = {
     enable = mkOption {
@@ -67,101 +71,86 @@ in {
       '';
     };
 
-    vpn.configureNginx = mkOption {
+    vpn.proxy.enable = mkOption {
       type = types.bool;
       default = cfg.vpn.enable;
       example = false;
       description = ''
         **Required options:** [`nixarr.radarr.vpn.enable`)(#nixarr.radarr.vpn.enable)
 
-        Configure nginx as a reverse proxy for the Radarr web ui.
+        Expose this service on `nixarr.vpn.proxyListenAddr`, using the backend selected by `nixarr.vpn.proxyImpl`.
       '';
       defaultText = literalExpression "nixarr.radarr.vpn.enable";
     };
   };
 
-  config = mkIf (nixarr.enable && cfg.enable) {
-    assertions = [
-      {
-        assertion = cfg.vpn.enable -> nixarr.vpn.enable;
-        message = ''
-          The nixarr.radarr.vpn.enable option requires the
-          nixarr.vpn.enable option to be set, but it was not.
-        '';
-      }
-      {
-        assertion = cfg.vpn.configureNginx -> cfg.vpn.enable;
-        message = ''
-          The nixarr.radarr.vpn.configureNginx option requires the
-          nixarr.radarr.vpn.enable option to be set, but it was not.
-        '';
-      }
-    ];
-
-    systemd.tmpfiles.rules = [
-      "d '${nixarr.mediaDir}/library'        2775 ${globals.libraryOwner.user} ${globals.libraryOwner.group} - -"
-      "d '${nixarr.mediaDir}/library/movies' 2775 ${globals.libraryOwner.user} ${globals.libraryOwner.group} - -"
-    ];
-
-    # Set UMask to 0002 so directories are created with group write permission (775)
-    # This allows other services in the media group (like Jellyfin) to modify files
-    systemd.services.radarr.serviceConfig.UMask = lib.mkForce "0002";
-
-    users = {
-      groups.${globals.radarr.group}.gid = globals.gids.${globals.radarr.group};
-      users.${globals.radarr.user} = {
-        isSystemUser = true;
-        group = globals.radarr.group;
-        uid = globals.uids.${globals.radarr.user};
-      };
-    };
-
-    services.radarr = {
-      enable = cfg.enable;
-      package = cfg.package;
-      user = globals.radarr.user;
-      group = globals.radarr.group;
-      settings.server.port = cfg.port;
-      openFirewall = cfg.openFirewall;
-      dataDir = cfg.stateDir;
-    };
-
-    # Enable and specify VPN namespace to confine service in.
-    systemd.services.radarr.vpnConfinement = mkIf cfg.vpn.enable {
-      enable = true;
-      vpnNamespace = "wg";
-    };
-
-    # Port mappings
-    vpnNamespaces.wg = mkIf cfg.vpn.enable {
-      portMappings = [
+  config = mkIf (nixarr.enable && cfg.enable) (mkMerge [
+    {
+      assertions = [
         {
-          from = cfg.port;
-          to = cfg.port;
+          assertion = cfg.vpn.enable -> nixarr.vpn.enable;
+          message = ''
+            The nixarr.radarr.vpn.enable option requires the
+            nixarr.vpn.enable option to be set, but it was not.
+          '';
+        }
+        {
+          assertion = cfg.vpn.proxy.enable -> cfg.vpn.enable;
+          message = ''
+            The nixarr.radarr.vpn.proxy.enable option requires the
+            nixarr.radarr.vpn.enable option to be set, but it was not.
+          '';
         }
       ];
-    };
 
-    services.nginx = mkIf cfg.vpn.configureNginx {
-      enable = true;
+      systemd.tmpfiles.rules = [
+        "d '${nixarr.mediaDir}/library'        2775 ${globals.libraryOwner.user} ${globals.libraryOwner.group} - -"
+        "d '${nixarr.mediaDir}/library/movies' 2775 ${globals.libraryOwner.user} ${globals.libraryOwner.group} - -"
+      ];
 
-      recommendedTlsSettings = true;
-      recommendedOptimisation = true;
-      recommendedGzipSettings = true;
+      # Set UMask to 0002 so directories are created with group write permission (775)
+      # This allows other services in the media group (like Jellyfin) to modify files
+      systemd.services.radarr.serviceConfig.UMask = lib.mkForce "0002";
 
-      virtualHosts."127.0.0.1:${builtins.toString cfg.port}" = {
-        listen = [
-          {
-            addr = nixarr.vpn.proxyListenAddr;
-            port = cfg.port;
-          }
-        ];
-        locations."/" = {
-          recommendedProxySettings = true;
-          proxyWebsockets = true;
-          proxyPass = "http://192.168.15.1:${builtins.toString cfg.port}";
+      users = {
+        groups.${globals.radarr.group}.gid = globals.gids.${globals.radarr.group};
+        users.${globals.radarr.user} = {
+          isSystemUser = true;
+          group = globals.radarr.group;
+          uid = globals.uids.${globals.radarr.user};
         };
       };
-    };
-  };
+
+      services.radarr = {
+        enable = cfg.enable;
+        package = cfg.package;
+        user = globals.radarr.user;
+        group = globals.radarr.group;
+        settings.server.port = cfg.port;
+        openFirewall = cfg.openFirewall;
+        dataDir = cfg.stateDir;
+      };
+
+      # Enable and specify VPN namespace to confine service in.
+      systemd.services.radarr.vpnConfinement = mkIf cfg.vpn.enable {
+        enable = true;
+        vpnNamespace = "wg";
+      };
+
+      # Port mappings
+      vpnNamespaces.wg = mkIf cfg.vpn.enable {
+        portMappings = [
+          {
+            from = cfg.port;
+            to = cfg.port;
+          }
+        ];
+      };
+    }
+
+    (mkIf cfg.vpn.proxy.enable (nixarr-utils.mkVpnProxy {
+      name = "radarr";
+      port = cfg.port;
+    }))
+  ]);
 }

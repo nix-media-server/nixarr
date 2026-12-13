@@ -9,7 +9,12 @@ with lib; let
   globals = config.util-nixarr.globals;
   defaultPort = 8096;
   nixarr = config.nixarr;
+  nixarr-utils = import ../lib/utils.nix {inherit config lib pkgs;};
 in {
+  imports = [
+    (lib.mkRenamedOptionModule ["nixarr" "jellyfin" "vpn" "configureNginx"] ["nixarr" "jellyfin" "vpn" "proxy" "enable"])
+  ];
+
   options.nixarr.jellyfin = {
     enable = mkOption {
       type = types.bool;
@@ -70,14 +75,14 @@ in {
       '';
     };
 
-    vpn.configureNginx = mkOption {
+    vpn.proxy.enable = mkOption {
       type = types.bool;
       default = cfg.vpn.enable;
       example = false;
       description = ''
         **Required options:** [`nixarr.jellyfin.vpn.enable`)(#nixarr.jellyfin.vpn.enable)
 
-        Configure nginx as a reverse proxy for the Jellyfin web ui.
+        Expose this service on `nixarr.vpn.proxyListenAddr`, using the backend selected by `nixarr.vpn.proxyImpl`.
       '';
       defaultText = literalExpression "nixarr.jellyfin.vpn.enable";
     };
@@ -123,154 +128,125 @@ in {
     };
   };
 
-  config = mkIf (nixarr.enable && cfg.enable) {
-    assertions = [
-      {
-        assertion = cfg.vpn.enable -> nixarr.vpn.enable;
-        message = ''
-          The nixarr.jellyfin.vpn.enable option requires the
-          nixarr.vpn.enable option to be set, but it was not.
-        '';
-      }
-      {
-        assertion = !(cfg.vpn.enable && cfg.expose.https.enable);
-        message = ''
-          The nixarr.jellyfin.vpn.enable option conflicts with the
-          nixarr.jellyfin.expose.https.enable option. You cannot set both.
-        '';
-      }
-      {
-        assertion = cfg.vpn.configureNginx -> cfg.vpn.enable;
-        message = ''
-          The nixarr.jellyfin.vpn.configureNginx option requires the
-          nixarr.jellyfin.vpn.enable option to be set, but it was not.
-        '';
-      }
-      {
-        assertion =
-          cfg.expose.https.enable
-          -> (
-            (cfg.expose.https.domainName != null)
-            && (cfg.expose.https.acmeMail != null)
-          );
-        message = ''
-          The nixarr.jellyfin.expose.https.enable option requires the
-          following options to be set, but one of them were not:
-
-          - nixarr.jellyfin.expose.domainName
-          - nixarr.jellyfin.expose.acmeMail
-        '';
-      }
-    ];
-
-    users = {
-      groups.${globals.jellyfin.group}.gid = globals.gids.${globals.jellyfin.group};
-      users.${globals.jellyfin.user} = {
-        isSystemUser = true;
-        group = globals.jellyfin.group;
-        uid = globals.uids.${globals.jellyfin.user};
-      };
-    };
-
-    systemd.tmpfiles.rules = [
-      "d '${cfg.stateDir}'        0700 ${globals.jellyfin.user} root - -"
-      "d '${cfg.stateDir}/log'    0700 ${globals.jellyfin.user} root - -"
-      "d '${cfg.stateDir}/cache'  0700 ${globals.jellyfin.user} root - -"
-      "d '${cfg.stateDir}/data'   0700 ${globals.jellyfin.user} root - -"
-      "d '${cfg.stateDir}/config' 0700 ${globals.jellyfin.user} root - -"
-
-      # Media Dirs
-      "d '${nixarr.mediaDir}/library'             0775 ${globals.libraryOwner.user} ${globals.libraryOwner.group} - -"
-      "d '${nixarr.mediaDir}/library/shows'       0775 ${globals.libraryOwner.user} ${globals.libraryOwner.group} - -"
-      "d '${nixarr.mediaDir}/library/movies'      0775 ${globals.libraryOwner.user} ${globals.libraryOwner.group} - -"
-      "d '${nixarr.mediaDir}/library/music'       0775 ${globals.libraryOwner.user} ${globals.libraryOwner.group} - -"
-      "d '${nixarr.mediaDir}/library/books'       0775 ${globals.libraryOwner.user} ${globals.libraryOwner.group} - -"
-      "d '${nixarr.mediaDir}/library/audiobooks'  0775 ${globals.libraryOwner.user} ${globals.libraryOwner.group} - -"
-    ];
-
-    # Always prioritise Jellyfin IO
-    systemd.services.jellyfin.serviceConfig.IOSchedulingPriority = 0;
-
-    # Set UMask to 0002 so the .nfo files and artwork Jellyfin writes into the
-    # library are group writable (664), letting the *arrs replace or delete them
-    systemd.services.jellyfin.serviceConfig.UMask = lib.mkForce "0002";
-
-    services.jellyfin = {
-      enable = cfg.enable;
-      package = cfg.package;
-      user = globals.jellyfin.user;
-      group = globals.jellyfin.group;
-      openFirewall = cfg.openFirewall;
-      logDir = "${cfg.stateDir}/log";
-      cacheDir = "${cfg.stateDir}/cache";
-      dataDir = "${cfg.stateDir}/data";
-      configDir = "${cfg.stateDir}/config";
-    };
-
-    networking.firewall = mkIf cfg.expose.https.enable {
-      allowedTCPPorts = [80 443];
-    };
-
-    util-nixarr.upnp = mkIf cfg.expose.https.upnp.enable {
-      enable = true;
-      openTcpPorts = [80 443];
-    };
-
-    services.nginx = mkMerge [
-      (mkIf (cfg.expose.https.enable || cfg.vpn.configureNginx) {
-        enable = true;
-
-        recommendedTlsSettings = true;
-        recommendedOptimisation = true;
-        recommendedGzipSettings = true;
-      })
-      (mkIf cfg.expose.https.enable {
-        virtualHosts."${builtins.replaceStrings ["\n"] [""] cfg.expose.https.domainName}" = {
-          enableACME = true;
-          forceSSL = true;
-          locations."/" = {
-            recommendedProxySettings = true;
-            proxyWebsockets = true;
-            proxyPass = "http://127.0.0.1:${builtins.toString defaultPort}";
-          };
-        };
-      })
-      (mkIf cfg.vpn.configureNginx {
-        virtualHosts."127.0.0.1:${builtins.toString defaultPort}" = mkIf cfg.vpn.enable {
-          listen = [
-            {
-              addr = nixarr.vpn.proxyListenAddr;
-              port = defaultPort;
-            }
-          ];
-          locations."/" = {
-            recommendedProxySettings = true;
-            proxyWebsockets = true;
-            proxyPass = "http://192.168.15.1:${builtins.toString defaultPort}";
-          };
-        };
-      })
-    ];
-
-    security.acme = mkIf cfg.expose.https.enable {
-      acceptTerms = true;
-      defaults.email = cfg.expose.https.acmeMail;
-    };
-
-    # Enable and specify VPN namespace to confine service in.
-    systemd.services.jellyfin.vpnConfinement = mkIf cfg.vpn.enable {
-      enable = true;
-      vpnNamespace = "wg";
-    };
-
-    # Port mappings
-    vpnNamespaces.wg = mkIf cfg.vpn.enable {
-      portMappings = [
+  config = mkIf (nixarr.enable && cfg.enable) (mkMerge [
+    {
+      assertions = [
         {
-          from = defaultPort;
-          to = defaultPort;
+          assertion = cfg.vpn.enable -> nixarr.vpn.enable;
+          message = ''
+            The nixarr.jellyfin.vpn.enable option requires the
+            nixarr.vpn.enable option to be set, but it was not.
+          '';
+        }
+        {
+          assertion = !(cfg.vpn.enable && cfg.expose.https.enable);
+          message = ''
+            The nixarr.jellyfin.vpn.enable option conflicts with the
+            nixarr.jellyfin.expose.https.enable option. You cannot set both.
+          '';
+        }
+        {
+          assertion = cfg.vpn.proxy.enable -> cfg.vpn.enable;
+          message = ''
+            The nixarr.jellyfin.vpn.proxy.enable option requires the
+            nixarr.jellyfin.vpn.enable option to be set, but it was not.
+          '';
+        }
+        {
+          assertion =
+            cfg.expose.https.enable
+            -> (
+              (cfg.expose.https.domainName != null)
+              && (cfg.expose.https.acmeMail != null)
+            );
+          message = ''
+            The nixarr.jellyfin.expose.https.enable option requires the
+            following options to be set, but one of them were not:
+
+            - nixarr.jellyfin.expose.domainName
+            - nixarr.jellyfin.expose.acmeMail
+          '';
         }
       ];
-    };
-  };
+
+      users = {
+        groups.${globals.jellyfin.group}.gid = globals.gids.${globals.jellyfin.group};
+        users.${globals.jellyfin.user} = {
+          isSystemUser = true;
+          group = globals.jellyfin.group;
+          uid = globals.uids.${globals.jellyfin.user};
+        };
+      };
+
+      systemd.tmpfiles.rules = [
+        "d '${cfg.stateDir}'        0700 ${globals.jellyfin.user} root - -"
+        "d '${cfg.stateDir}/log'    0700 ${globals.jellyfin.user} root - -"
+        "d '${cfg.stateDir}/cache'  0700 ${globals.jellyfin.user} root - -"
+        "d '${cfg.stateDir}/data'   0700 ${globals.jellyfin.user} root - -"
+        "d '${cfg.stateDir}/config' 0700 ${globals.jellyfin.user} root - -"
+
+        # Media Dirs
+        "d '${nixarr.mediaDir}/library'             0775 ${globals.libraryOwner.user} ${globals.libraryOwner.group} - -"
+        "d '${nixarr.mediaDir}/library/shows'       0775 ${globals.libraryOwner.user} ${globals.libraryOwner.group} - -"
+        "d '${nixarr.mediaDir}/library/movies'      0775 ${globals.libraryOwner.user} ${globals.libraryOwner.group} - -"
+        "d '${nixarr.mediaDir}/library/music'       0775 ${globals.libraryOwner.user} ${globals.libraryOwner.group} - -"
+        "d '${nixarr.mediaDir}/library/books'       0775 ${globals.libraryOwner.user} ${globals.libraryOwner.group} - -"
+        "d '${nixarr.mediaDir}/library/audiobooks'  0775 ${globals.libraryOwner.user} ${globals.libraryOwner.group} - -"
+      ];
+
+      # Always prioritise Jellyfin IO
+      systemd.services.jellyfin.serviceConfig.IOSchedulingPriority = 0;
+
+      # Set UMask to 0002 so the .nfo files and artwork Jellyfin writes into the
+      # library are group writable (664), letting the *arrs replace or delete them
+      systemd.services.jellyfin.serviceConfig.UMask = lib.mkForce "0002";
+
+      services.jellyfin = {
+        enable = cfg.enable;
+        package = cfg.package;
+        user = globals.jellyfin.user;
+        group = globals.jellyfin.group;
+        openFirewall = cfg.openFirewall;
+        logDir = "${cfg.stateDir}/log";
+        cacheDir = "${cfg.stateDir}/cache";
+        dataDir = "${cfg.stateDir}/data";
+        configDir = "${cfg.stateDir}/config";
+      };
+
+      networking.firewall = mkIf cfg.expose.https.enable {
+        allowedTCPPorts = [80 443];
+      };
+
+      util-nixarr.upnp = mkIf cfg.expose.https.upnp.enable {
+        enable = true;
+        openTcpPorts = [80 443];
+      };
+
+      # Enable and specify VPN namespace to confine service in.
+      systemd.services.jellyfin.vpnConfinement = mkIf cfg.vpn.enable {
+        enable = true;
+        vpnNamespace = "wg";
+      };
+
+      # Port mappings
+      vpnNamespaces.wg = mkIf cfg.vpn.enable {
+        portMappings = [
+          {
+            from = defaultPort;
+            to = defaultPort;
+          }
+        ];
+      };
+    }
+
+    (mkIf cfg.expose.https.enable (nixarr-utils.mkHttpsVhost {
+      port = defaultPort;
+      inherit (cfg.expose.https) domainName acmeMail;
+    }))
+
+    (mkIf cfg.vpn.proxy.enable (nixarr-utils.mkVpnProxy {
+      name = "jellyfin";
+      port = defaultPort;
+    }))
+  ]);
 }

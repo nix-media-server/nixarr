@@ -210,11 +210,24 @@ in {
         default = "0.0.0.0";
         example = "127.0.0.1";
         description = ''
-          The address that the nginx proxy should listen on when proxying
+          The address that the VPN proxy should listen on when proxying
           VPN-confined services. By default, it listens on all interfaces
           (0.0.0.0), but you can set this to "127.0.0.1" if you want to
           only expose services locally and then use another reverse proxy
           (like Caddy) for external access.
+        '';
+      };
+
+      proxyImpl = mkOption {
+        type = types.enum ["nginx" "socket-proxyd"];
+        default = "nginx";
+        description = ''
+          How VPN-confined ports are exposed on `proxyListenAddr`.
+
+          - `nginx` is an HTTP reverse proxy.
+            It preserves the client address and supports HTTP features such as websockets and headers.
+          - `socket-proxyd` is a plain TCP relay using systemd socket activation.
+            It loses the client address and all HTTP features.
         '';
       };
 
