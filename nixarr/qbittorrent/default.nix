@@ -399,12 +399,8 @@ in {
           from = cfg.exporter.port;
           to = cfg.exporter.port;
         };
-      openVPNPorts = [
-        {
-          port = cfg.peerPort;
-          protocol = "both";
-        }
-      ];
+      vpn.allowedTCPPorts = [cfg.peerPort];
+      vpn.allowedUDPPorts = [cfg.peerPort];
     };
 
     # Nginx proxy for VPN-confined exporter (qui runs on host, no proxy needed)

@@ -8,17 +8,17 @@ through a VPN, then you could use the following configuration:
 
 ```nix {.numberLines}
   # Open vpnports, must also be opened by VPN-provider
-  vpnnamespaces.wg = {
-    openVPNPorts = [ 
-      { port = xmrP2PPort; protocol = "both"; }
-      { port = xmrRpcPort; protocol = "both"; }
-    ];
+  vpnNamespaces.wg = {
+    vpn = {
+      allowedTCPPorts = [xmrP2PPort xmrRpcPort];
+      allowedUDPPorts = [xmrP2PPort xmrRpcPort];
+    };
   };
   
   # Force moneronode to VPN
-  systemd.services.monero.vpnconfinement = {
+  systemd.services.monero.vpnConfinement = {
     enable = true;
-    vpnnamespace = "wg"; # This must be "wg", that's what nixarr uses
+    vpnNamespace = "wg"; # This must be "wg", that's what nixarr uses
   };
 
   services.monero = {

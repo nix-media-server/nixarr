@@ -34,6 +34,7 @@ in {
     ./whisparr
     ./monitoring
     ../util
+    (mkRenamedOptionModule ["nixarr" "vpn" "accessibleFrom"] ["nixarr" "vpn" "allowedIngress"])
   ];
 
   options.nixarr = {
@@ -148,7 +149,7 @@ in {
         description = "The path to the wireguard configuration file.";
       };
 
-      accessibleFrom = mkOption {
+      allowedIngress = mkOption {
         type = with types; listOf str;
         default = [];
         description = ''
@@ -231,7 +232,7 @@ in {
           like Caddy for all external access.
 
           This is controlled by the VPN namespace firewall rules via the
-          accessibleFrom configuration.
+          `allowedIngress` configuration.
         '';
       };
     };
@@ -260,11 +261,8 @@ in {
 
     vpnNamespaces.wg = mkIf cfg.vpn.enable {
       enable = true;
-      openVPNPorts = optional (cfg.vpn.vpnTestService.port != null) {
-        port = cfg.vpn.vpnTestService.port;
-        protocol = "tcp";
-      };
-      accessibleFrom =
+      vpn.allowedTCPPorts = optional (cfg.vpn.vpnTestService.port != null) cfg.vpn.vpnTestService.port;
+      allowedIngress =
         (
           if cfg.vpn.exposeOnLAN
           then [
@@ -275,7 +273,7 @@ in {
           ]
           else ["127.0.0.1"]
         )
-        ++ cfg.vpn.accessibleFrom;
+        ++ cfg.vpn.allowedIngress;
       wireguardConfigFile = cfg.vpn.wgConf;
     };
 
