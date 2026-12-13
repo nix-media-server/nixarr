@@ -28,6 +28,12 @@ Turning this off removes the `proxyListenAddr` listener, however the service is 
 the namespace port mappings DNAT the host's LAN and cluster addresses to the namespace veth, and root-namespace callers use the namespace veth directly.
 The listener only matters when something expects the service at `proxyListenAddr`, for example a reverse proxy on the same host.
 
+## Public HTTPS
+
+`<service>.expose.https.enable` is a separate exposure path,
+it terminates TLS with ACME and proxies to the service on the host's loopback, it cannot be combined with `vpn.enable`.
+It always uses nginx, because `socket-proxyd` cannot do TLS or ACME.
+
 ## Exporters
 
 Prometheus exporter ports use the same backend, so a VPN-confined exporter follows the selected `proxyImpl`.

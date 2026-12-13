@@ -53,6 +53,29 @@
     urlBase = config.services.${service}.settings.server.urlBase or "";
   in "http://${serviceProxyHost service}:${toString port}${urlBase}";
 
+  # Public HTTPS vhost for a service running on the host outside of the VPN namespace.
+  mkHttpsVhost = {port, domainName, acmeMail}: {
+    services.nginx = {
+      enable = true;
+      recommendedTlsSettings = true;
+      recommendedOptimisation = true;
+      recommendedGzipSettings = true;
+      virtualHosts."${builtins.replaceStrings ["\n"] [""] domainName}" = {
+        enableACME = true;
+        forceSSL = true;
+        locations."/" = {
+          recommendedProxySettings = true;
+          proxyWebsockets = true;
+          proxyPass = "http://127.0.0.1:${toString port}";
+        };
+      };
+    };
+    security.acme = {
+      acceptTerms = true;
+      defaults.email = acmeMail;
+    };
+  };
+
   # systemd `ListenStream` value for the VPN proxy bind address.
   vpnProxyListenStream = port: let
     addr = config.nixarr.vpn.proxyListenAddr;
@@ -243,6 +266,7 @@ in {
     arrServiceNames
     mkArrLocalUrl
     mkArrProxyUrl
+    mkHttpsVhost
     proxyClientHost
     mkVpnProxy
     secretFileType

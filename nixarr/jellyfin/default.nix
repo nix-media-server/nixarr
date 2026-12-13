@@ -221,32 +221,6 @@ in {
       openTcpPorts = [80 443];
     };
 
-    services.nginx = mkMerge [
-      (mkIf (cfg.expose.https.enable || (cfg.vpn.proxy.enable && nixarr.vpn.proxyImpl == "nginx")) {
-        enable = true;
-
-        recommendedTlsSettings = true;
-        recommendedOptimisation = true;
-        recommendedGzipSettings = true;
-      })
-      (mkIf cfg.expose.https.enable {
-        virtualHosts."${builtins.replaceStrings ["\n"] [""] cfg.expose.https.domainName}" = {
-          enableACME = true;
-          forceSSL = true;
-          locations."/" = {
-            recommendedProxySettings = true;
-            proxyWebsockets = true;
-            proxyPass = "http://127.0.0.1:${builtins.toString defaultPort}";
-          };
-        };
-      })
-    ];
-
-    security.acme = mkIf cfg.expose.https.enable {
-      acceptTerms = true;
-      defaults.email = cfg.expose.https.acmeMail;
-    };
-
     # Enable and specify VPN namespace to confine service in.
     systemd.services.jellyfin.vpnConfinement = mkIf cfg.vpn.enable {
       enable = true;
@@ -263,6 +237,11 @@ in {
       ];
     };
     }
+
+    (mkIf cfg.expose.https.enable (nixarr-utils.mkHttpsVhost {
+      port = defaultPort;
+      inherit (cfg.expose.https) domainName acmeMail;
+    }))
 
     (mkIf cfg.vpn.proxy.enable (nixarr-utils.mkVpnProxy {
       name = "jellyfin";
