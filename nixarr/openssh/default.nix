@@ -90,16 +90,12 @@ in {
     vpnNamespaces.wg = {
       portMappings = [
         {
-          From = defaultPort;
-          To = defaultPort;
+          from = defaultPort;
+          to = defaultPort;
         }
       ];
-      openVPNPorts =
-        map (x: {
-          port = x;
-          protocol = "both";
-        })
-        services.openssh.ports;
+      vpn.allowedTCPPorts = services.openssh.ports;
+      vpn.allowedUDPPorts = services.openssh.ports;
     };
   };
 }

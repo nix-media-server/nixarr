@@ -475,12 +475,8 @@ in {
           to = cfg.uiPort;
         }
       ];
-      openVPNPorts = [
-        {
-          port = cfg.peerPort;
-          protocol = "both";
-        }
-      ];
+      vpn.allowedTCPPorts = [cfg.peerPort];
+      vpn.allowedUDPPorts = [cfg.peerPort];
     };
 
     services.nginx = mkIf cfg.vpn.configureNginx {
