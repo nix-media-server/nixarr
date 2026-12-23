@@ -82,7 +82,8 @@
   waitForArrService = args:
     waitForService (args
       // {
-        url = args.url or mkArrLocalUrl args.service;
+        # Unlike the start page, `/ping` never needs a login.
+        url = args.url or "${mkArrLocalUrl args.service}/ping";
       });
 
   arrDownloadClientConfigModule = service: let

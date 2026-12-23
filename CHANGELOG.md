@@ -76,6 +76,9 @@ Fixed:
   delete them on upgrade.
 - The Transmission download directories for Radarr, Sonarr and Lidarr are
   created as 0775, so the *Arrs can remove the files they import from them.
+- **Settings-sync** no longer requires
+  `services.<service>.settings.auth.required` to be `"External"` or
+  `"DisabledForLocalAddresses"`. It uses the API key, which every setting accepts.
 
 Removed:
 - Readarr and Readarr-audiobook, use shelfmark
