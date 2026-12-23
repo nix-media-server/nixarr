@@ -76,6 +76,8 @@ Fixed:
   delete them on upgrade.
 - The Transmission download directories for Radarr, Sonarr and Lidarr are
   created as 0775, so the *Arrs can remove the files they import from them.
+- **Prowlarr settings-sync** no longer fails on the second run for an indexer
+  with a custom `name`.
 
 Removed:
 - Readarr and Readarr-audiobook, use shelfmark

@@ -109,8 +109,9 @@ def sync_indexers(
         if user_cfg.name in indexers_by_name:
             insert_or_update = "update"
             indexer = indexers_by_name[user_cfg.name]
-            assert indexer.sort_name == user_cfg.sort_name, (
-                f"Cannot change sortName of existing indexer '{user_cfg.name}' from '{indexer.sort_name}' to '{user_cfg.sort_name}'. Please delete the existing indexer first."
+            # Prowlarr derives the sortName of an existing indexer from its name.
+            assert indexer.definition_name == schema.definition_name, (
+                f"Cannot change definition of existing indexer '{user_cfg.name}' from '{indexer.definition_name}' to '{schema.definition_name}'. Please delete the existing indexer first."
             )
         else:
             insert_or_update = "insert"
