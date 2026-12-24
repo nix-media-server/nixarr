@@ -95,9 +95,8 @@ def sync_indexers(
     profiles_api = prowlarr.AppProfileApi(api_client)
     tags_by_label = {tag.label: tag for tag in tag_api.list_tag()}
     indexers_by_name = {indexer.name: indexer for indexer in indexer_api.list_indexer()}
-    schemas_by_sort_name = {
-        schema.sort_name: schema for schema in indexer_api.list_indexer_schema()
-    }
+    schemas = indexer_api.list_indexer_schema()
+    schemas_by_sort_name = {schema.sort_name: schema for schema in schemas}
     app_profiles_by_name = {
         profile.name: profile.id for profile in profiles_api.list_app_profile()
     }
@@ -109,8 +108,13 @@ def sync_indexers(
         if user_cfg.name in indexers_by_name:
             insert_or_update = "update"
             indexer = indexers_by_name[user_cfg.name]
-            assert indexer.sort_name == user_cfg.sort_name, (
-                f"Cannot change sortName of existing indexer '{user_cfg.name}' from '{indexer.sort_name}' to '{user_cfg.sort_name}'. Please delete the existing indexer first."
+            # Prowlarr derives the sortName of an existing indexer from its name, so
+            # compare definitions. A few, such as showRSS, share a sortName.
+            definition_names = {
+                s.definition_name for s in schemas if s.sort_name == user_cfg.sort_name
+            }
+            assert indexer.definition_name in definition_names, (
+                f"Cannot change definition of existing indexer '{user_cfg.name}' from '{indexer.definition_name}' to '{schema.definition_name}'. Please delete the existing indexer first."
             )
         else:
             insert_or_update = "insert"

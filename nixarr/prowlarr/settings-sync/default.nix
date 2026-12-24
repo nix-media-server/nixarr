@@ -203,7 +203,7 @@
         description = ''
           The sort name of the indexer definition to base this indexer on. This
           is used to find the default configuration when adding a new indexer,
-          and must match the existing indexer's sort name when overwriting an
+          and must belong to the same indexer definition when overwriting an
           existing indexer.
         '';
       };

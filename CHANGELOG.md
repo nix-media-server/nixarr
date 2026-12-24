@@ -71,6 +71,8 @@ Fixed:
 - `nixarr-py` build no longer fails `pythonMetadataCheckPhase` on recent
   nixpkgs: the derivation's `pname` now matches the `nixarr_py` distribution
   name declared in `pyproject.toml`.
+- **Prowlarr settings-sync** no longer fails on the second run for an indexer
+  with a custom `name`.
 - Jellyfin sets `UMask = "0002"` in systemd, so the `.nfo` files and artwork it
   writes into the library are group writable and the *Arrs can replace or
   delete them on upgrade.

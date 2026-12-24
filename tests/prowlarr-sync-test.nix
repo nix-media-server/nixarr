@@ -32,6 +32,13 @@ pkgs.testers.runNixOSTest {
         settings-sync = {
           enable-nixarr-apps = true;
           tags = ["a" "b"];
+          indexers = [
+            {
+              name = "foo";
+              sort_name = "generic newznab";
+              enable = false; # Prowlarr only saves an enabled indexer it can reach
+            }
+          ];
         };
       };
 
@@ -60,6 +67,9 @@ pkgs.testers.runNixOSTest {
 
     # Once the APIs are up, the sync service shouldn't take long
     machine.wait_for_unit("prowlarr-sync-config.service", timeout=60)
+
+    # Sync again, now that everything exists in Prowlarr
+    machine.succeed("systemctl restart prowlarr-sync-config.service")
 
     print("\n=== Prowlarr Sync Test Completed ===")
   '';
