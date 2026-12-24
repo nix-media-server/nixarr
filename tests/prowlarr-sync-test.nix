@@ -15,9 +15,12 @@ pkgs.testers.runNixOSTest {
     ];
 
     services = {
-      prowlarr.settings.auth.required = "DisabledForLocalAddresses";
-      sonarr.settings.auth.required = "DisabledForLocalAddresses";
-      radarr.settings.auth.required = "DisabledForLocalAddresses";
+      prowlarr.settings.auth.required = "Enabled";
+      sonarr.settings.auth = {
+        required = "Enabled";
+        method = "Basic"; # Answers 401 on the start page
+      };
+      radarr.settings.auth.required = "Enabled";
     };
 
     virtualisation.cores = 4; # one per service plus one for luck

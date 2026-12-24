@@ -6,7 +6,6 @@
 }: let
   inherit
     (lib)
-    elem
     filter
     getExe
     literalExpression
@@ -157,33 +156,6 @@
 
   nixarrAppConfigs = map (name: cfg.${name}.config) syncServiceNames;
 
-  mkNixarrAppAssertion = service: {
-    assertion =
-      cfg.${service}.enable
-      -> (config ? services.${service}.settings.auth.required)
-      && elem config.services.${service}.settings.auth.required ["External" "DisabledForLocalAddresses"];
-    message = ''
-      nixarr.prowlarr.settings-sync.apps.${service}.enable requires
-      config.services.${service}.settings.auth.required to be set to
-      "External" or "DisabledForLocalAddresses", but it is not set to that value.
-    '';
-  };
-
-  prowlarrAssertion = {
-    assertion =
-      (cfg.indexers != [])
-      || cfg.tags != []
-      || cfg.apps != []
-      || nixarrAppConfigs != []
-      -> (config ? services.prowlarr.settings.auth.required)
-      && elem config.services.prowlarr.settings.auth.required ["External" "DisabledForLocalAddresses"];
-    message = ''
-      When Prowlarr is configured to sync indexers, tags, or apps, we
-      require config.services.prowlarr.settings.auth.required to be set
-      to "External" or "DisabledForLocalAddresses", but it is not set to that value.
-    '';
-  };
-
   indexerConfigType = types.submodule {
     freeformType = arrCfgType;
     options = {
@@ -321,8 +293,6 @@ in {
 
   config = mkIf (nixarr.enable && nixarr.prowlarr.enable) {
     users.users.prowlarr.extraGroups = extraGroups;
-
-    assertions = [prowlarrAssertion] ++ (map mkNixarrAppAssertion syncServiceNames);
 
     systemd.services.prowlarr-sync-config = {
       description = ''
